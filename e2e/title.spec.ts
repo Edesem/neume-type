@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { advanceTo, counts, currentIndex, playRun } from './helpers';
 
-test('the title and the browser tab read "neumetype" in lower case', async ({ page }) => {
+test('the heading reads "neumetype" and the browser tab names the app and what it is', async ({ page }) => {
   await page.goto('/?seed=1');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('neumetype');
-  await expect(page).toHaveTitle('neumetype');
+  await expect(page).toHaveTitle('Neume Type | A minimalistic type tester');
 });
 
 test('the title renders from the bundled Lexend Deca font, not a fallback or installed copy', async ({ page }) => {
