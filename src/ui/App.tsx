@@ -187,7 +187,7 @@ function NeumeBox({ state }: { state: SessionState }) {
           </span>
         )}
       </div>
-      <div className="neume-grid" data-testid="neume-grid" data-row-size={rowSize}>
+      <div className="neume-grid" data-testid="neume-grid" data-row-size={rowSize} data-drill={state.drillId}>
         {Array.from({ length: VISIBLE_ROWS }, (_, row) => {
           const first = viewStart + row * rowSize;
           return (

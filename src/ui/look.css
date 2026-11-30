@@ -11,6 +11,7 @@
   --error: #ca4754;
   --text-soft: #a0a2a6; /* 4.8:1 on --bg, for small secondary text */
   --error-text: #ee7f8a; /* 4.8:1 on --bg, for error text */
+  --cell-em: 3.05; /* cell width in the neume grid: the V drill, and any drill not listed below */
 }
 
 body {
@@ -104,19 +105,41 @@ h2 {
 }
 
 /*
- * In the rows the glyph shrinks until the widest entry fits its cell: the three-glyph marks are
- * 3.048em wide, so a cell is 3.05em. The size is (grid width - gaps) / (cells in a row * 3.05).
+ * In the rows the glyph shrinks until the chosen drill's widest entry fits its cell, so --cell-em is
+ * the width in em that entry needs when centred (its advance, plus any ink past a side, twice),
+ * rounded up. The size is (grid width - gaps) / (cells in a row * --cell-em).
+ * The V drill has the widest of all (three-glyph marks, 3.048em) and uses the value in :root.
  */
+.neume-grid[data-drill='all'],
+.neume-grid[data-drill='KeyR'] {
+  --cell-em: 2.23;
+}
+.neume-grid[data-drill='KeyS'] {
+  --cell-em: 1.8;
+}
+.neume-grid[data-drill='KeyF'] {
+  --cell-em: 1.76;
+}
+.neume-grid[data-drill='plain'],
+.neume-grid[data-drill='KeyT'] {
+  --cell-em: 1.53;
+}
+.neume-grid[data-drill='KeyD'] {
+  --cell-em: 1.52;
+}
+.neume-grid[data-drill='KeyB'] {
+  --cell-em: 1.17;
+}
 .neume-grid .neume {
   width: 100%;
   min-width: 0;
   padding-inline: 0;
 }
 .neume-grid[data-row-size='8'] .neume {
-  font-size: min(3rem, calc((100cqi - 7 * 0.25rem) / (8 * 3.05)));
+  font-size: min(3rem, calc((100cqi - 7 * 0.25rem) / (8 * var(--cell-em))));
 }
 .neume-grid[data-row-size='4'] .neume {
-  font-size: min(2.5rem, calc((100cqi - 3 * 0.25rem) / (4 * 3.05)));
+  font-size: min(2.5rem, calc((100cqi - 3 * 0.25rem) / (4 * var(--cell-em))));
 }
 
 .neume[data-state='todo'] {
@@ -134,7 +157,7 @@ h2 {
   border-bottom-color: var(--error);
 }
 
-/* Sticks to the top, so the answer stays on screen while a long test is scrolled. */
+/* Sticks to the top, so the answer stays on screen while the page is scrolled, as in a short window. */
 .hint-slot {
   position: sticky;
   top: 0;
