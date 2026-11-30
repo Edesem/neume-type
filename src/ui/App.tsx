@@ -70,7 +70,6 @@ function Game({ store, progress, debug = false }: AppProps) {
               type="button"
               data-testid={`time-${n}`}
               aria-pressed={state.duration === n}
-              title={`${n} seconds`}
               onClick={(e) => {
                 store.configure({ duration: n });
                 blurAfter(e);
