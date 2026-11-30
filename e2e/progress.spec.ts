@@ -1,22 +1,30 @@
-import { expect, test } from '@playwright/test';
-import { TEST_LENGTH } from '../src/core/session';
-import { contrastRatios, currentTarget, playRun, targetsFor, typeChord } from './helpers';
+import { expect, test, type Page } from '@playwright/test';
+import { VIEW_MAX } from '../src/core/session';
+import { contrastRatios, currentTarget, endRun, frozenClock, playFor, targetsFor, typeChord } from './helpers';
+
+/** A whole run: `neumes` typed correctly, then the time runs out. */
+async function fullRun(page: Page, neumes = 10) {
+  await playFor(page, neumes);
+  await endRun(page);
+}
+
+test.beforeEach(async ({ page }) => {
+  await frozenClock(page);
+});
 
 test('first run shows New best and a best rate', async ({ page }) => {
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('new-best')).toBeVisible();
   await expect(page.getByTestId('best-rate')).toHaveText(/^\d+\.\d$/);
 });
 
 test('a deliberately slower second run is not a new best', async ({ page }) => {
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page, 10);
   const best = await page.getByTestId('best-rate').textContent();
   await page.getByTestId('restart').click();
-  await playRun(page, async (i) => {
-    if (i === TEST_LENGTH - 1) await page.waitForTimeout(1500);
-  });
+  await fullRun(page, 5); // fewer neumes in the same time
   await expect(page.getByTestId('new-best')).toHaveCount(0);
   await expect(page.getByTestId('best-rate')).toHaveText(best!);
 });
@@ -26,19 +34,19 @@ test('the weakest panel survives a reload', async ({ page }) => {
   await expect(page.getByTestId('weakest')).toHaveCount(0);
   const first = targetsFor(1)[0];
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH'); // wrong keys on the first neume
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('weakest').locator(`tr[data-neume-id="${first.id}"]`)).toBeVisible();
   await page.reload();
   // Saved history never shows during a test or on a fresh start, only in the results.
   await expect(page.getByTestId('weakest')).toHaveCount(0);
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('weakest').locator(`tr[data-neume-id="${first.id}"]`)).toBeVisible();
 });
 
 test('the weakest panel shows only inside the results, never during a test', async ({ page }) => {
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('done').getByTestId('weakest')).toBeVisible();
   await page.getByTestId('restart').click();
   await expect(page.getByTestId('weakest')).toHaveCount(0);
@@ -49,7 +57,7 @@ test('the weakest panel shows only inside the results, never during a test', asy
 test('corrupt storage does not break the page', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('neume-type.progress', '{'));
   await page.goto('/?seed=1');
-  await expect(page.locator('[data-index]')).toHaveCount(TEST_LENGTH);
+  await expect(page.locator('[data-index]')).toHaveCount(VIEW_MAX);
   await expect(page.getByTestId('weakest')).toHaveCount(0);
 });
 
@@ -57,7 +65,7 @@ test('reset clears the panel', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('weakest')).toBeVisible();
   await page.getByTestId('reset-progress').click();
   await expect(page.getByTestId('weakest')).toHaveCount(0);
@@ -83,7 +91,7 @@ test('a storage that throws does not break the game', async ({ page }) => {
     });
   });
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('new-best')).toBeVisible();
 });
 
@@ -99,7 +107,7 @@ test('settings survive a reset and a reload', async ({ page }) => {
 test('the weakest panel is a quiet table with no outline, no card and no ruled lines', async ({ page }) => {
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   const panel = page.getByTestId('weakest');
   const box = await panel.evaluate((el) => {
     const cs = getComputedStyle(el);
@@ -128,7 +136,7 @@ test('the weakest panel is a quiet table with no outline, no card and no ruled l
 test('the weakest panel text has at least 4.5:1 contrast', async ({ page }) => {
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   const ratios = await contrastRatios(page.getByTestId('weakest').locator('h3, p, th, td:not(:first-child)'));
   expect(ratios.length).toBeGreaterThan(5);
   for (const r of ratios) expect(r.ratio, r.text ?? '').toBeGreaterThanOrEqual(4.5);
@@ -137,7 +145,7 @@ test('the weakest panel text has at least 4.5:1 contrast', async ({ page }) => {
 test('the weakest panel is labelled by its heading and hides the glyphs from screen readers', async ({ page }) => {
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   const panel = page.getByTestId('weakest');
   const labelledby = await panel.getAttribute('aria-labelledby');
   expect(labelledby).toBeTruthy();
@@ -149,7 +157,7 @@ test('on a phone the weakest rows stay readable without overflow', async ({ page
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/?seed=1');
   for (let i = 0; i < 3; i++) await page.keyboard.press('KeyH');
-  await playRun(page);
+  await fullRun(page);
   const panel = page.getByTestId('weakest');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { advanceTo, counts, currentIndex, playRun } from './helpers';
+import { advanceTo, counts, currentIndex, endRun, frozenClock, playFor } from './helpers';
 
 test('the heading reads "neumetype" and the browser tab names the app and what it is', async ({ page }) => {
   await page.goto('/?seed=1');
@@ -24,20 +24,24 @@ test('the title renders from the bundled Lexend Deca font, not a fallback or ins
 test('clicking the title restarts a running test', async ({ page }) => {
   await page.goto('/?seed=1&debug');
   await advanceTo(page, 2);
-  const row = page.getByTestId('row');
-  const before = await row.textContent();
+  await expect(page.getByTestId('countdown')).toBeVisible();
+  const grid = page.getByTestId('neume-grid');
+  const before = await grid.textContent();
   await page.getByRole('button', { name: 'neumetype' }).click();
+  await expect(page.getByTestId('countdown')).toHaveCount(0);
   expect(await currentIndex(page)).toBe(0);
   expect(await counts(page)).toEqual({ attempts: 0, errors: 0 });
-  await expect(row).not.toHaveText(before!); // a new draw, from the same seeded stream
+  await expect(grid).not.toHaveText(before!); // a new draw, from the same seeded stream
 });
 
 test('clicking the title on the results screen starts a new test', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1&debug');
-  await playRun(page);
+  await playFor(page, 10);
+  await endRun(page);
   const title = page.getByRole('button', { name: 'neumetype' });
   await title.click();
-  await expect(page.getByTestId('row')).toBeVisible();
+  await expect(page.getByTestId('neume-grid')).toBeVisible();
   await expect(page.getByTestId('done')).toHaveCount(0);
   expect(await counts(page)).toEqual({ attempts: 0, errors: 0 });
   await expect(title).not.toBeFocused();

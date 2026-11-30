@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { advanceTo } from './helpers';
+import { VISIBLE_ROWS } from '../src/core/session';
+import { keymap } from '../src/data/keymap';
+import { advanceTo, glyphText } from './helpers';
 
 test('no glyph clips at the chosen size', async ({ page }) => {
   await page.goto('/?debug');
@@ -64,8 +66,8 @@ test('the settings sit in one bar and the options in chips, each on its own back
   expect(chip).not.toBe(bar);
   expect(chip).not.toBe('rgba(0, 0, 0, 0)');
   const barBox = (await page.locator('.settings').boundingBox())!;
-  const rowBox = (await page.getByTestId('row').boundingBox())!;
-  expect(barBox.y + barBox.height).toBeLessThanOrEqual(rowBox.y);
+  const gridBox = (await page.getByTestId('neume-grid').boundingBox())!;
+  expect(barBox.y + barBox.height).toBeLessThanOrEqual(gridBox.y);
 });
 
 test('the errors and attempts line is hidden by default and shown with ?debug', async ({ page }) => {
@@ -74,3 +76,56 @@ test('the errors and attempts line is hidden by default and shown with ?debug', 
   await page.goto('/?debug');
   await expect(page.locator('.stats')).toBeVisible();
 });
+
+// 576px is 36rem, the widest screen with rows of 4.
+for (const [width, rowSize] of [[1280, 8], [600, 8], [577, 8], [576, 4], [390, 4], [320, 4]] as const) {
+  test(`at ${width}px three rows of ${rowSize} fit, with no glyph clipped and no sideways scrolling`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/?seed=1');
+    await page.evaluate(() => document.fonts.ready);
+
+    await expect(page.getByTestId('neume-line')).toHaveCount(VISIBLE_ROWS);
+    const tops = await page.getByTestId('neume-line').evaluateAll((lines) =>
+      lines.map((line) => [...line.querySelectorAll('.neume')].map((c) => Math.round(c.getBoundingClientRect().top))),
+    );
+    for (const row of tops) {
+      expect(row).toHaveLength(rowSize);
+      expect(new Set(row).size).toBe(1);
+    }
+    expect(new Set(tops.map((row) => row[0])).size).toBe(VISIBLE_ROWS);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    const grid = (await page.getByTestId('neume-grid').boundingBox())!;
+    expect(grid.x + grid.width).toBeLessThanOrEqual(width);
+    const rightmost = await page.locator('.neume-grid .neume').evaluateAll((cells) =>
+      Math.max(...cells.map((c) => c.getBoundingClientRect().right)),
+    );
+    expect(rightmost).toBeLessThanOrEqual(grid.x + grid.width + 0.5);
+
+    // Every keymap entry, drawn as the grid would draw it, stays inside the narrowest cell.
+    const clipped = await page.evaluate((entries) => {
+      const cells = [...document.querySelectorAll<HTMLElement>('.neume-grid .neume')];
+      const cs = getComputedStyle(cells[0]);
+      const px = (p: string) => parseFloat(cs.getPropertyValue(p));
+      const narrowest = Math.min(...cells.map((c) => c.getBoundingClientRect().width));
+      const availW = narrowest - px('padding-left') - px('padding-right');
+      const availH =
+        cells[0].getBoundingClientRect().height - px('padding-top') - px('padding-bottom') - px('border-bottom-width');
+      const canvas = document.createElement('canvas').getContext('2d')!;
+      canvas.font = `${cs.fontSize} Neanes`;
+      return entries.flatMap(({ id, text }) => {
+        const m = canvas.measureText(text);
+        // Centred text; text wider than its box starts at the left edge instead.
+        const start = m.width <= availW ? (availW - m.width) / 2 : 0;
+        const left = start - m.actualBoundingBoxLeft;
+        const right = start + m.actualBoundingBoxRight;
+        const height = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+        return left < -0.5 || right > availW + 0.5 || height > availH + 0.5
+          ? [`${id}: ink ${left.toFixed(1)}..${right.toFixed(1)} x ${height.toFixed(1)} in ${availW.toFixed(1)} x ${availH.toFixed(1)}`]
+          : [];
+      });
+    }, keymap.map((e) => ({ id: e.id, text: glyphText(e) })));
+    expect(clipped).toEqual([]);
+  });
+}

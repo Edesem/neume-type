@@ -63,11 +63,32 @@ h2 {
   color: var(--text-soft);
 }
 
-.neume-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem 1rem;
+.neume-box {
+  align-self: stretch;
+}
+/* One line high even when empty, so the neumes do not move when the countdown appears. */
+.countdown-slot {
+  min-height: 1.5em;
+  font-size: 1.5rem;
+  line-height: 1.5;
+  text-align: left;
+}
+.countdown {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.neume-grid {
+  container-type: inline-size; /* the glyph size below follows the grid's width */
+}
+.neume-line {
+  display: grid;
+  column-gap: 0.25rem;
+}
+.neume-grid[data-row-size='8'] .neume-line {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+.neume-grid[data-row-size='4'] .neume-line {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .neume {
@@ -80,6 +101,22 @@ h2 {
   overflow: visible;
   border-bottom: 3px solid transparent;
   text-align: center;
+}
+
+/*
+ * In the rows the glyph shrinks until the widest entry fits its cell: the three-glyph marks are
+ * 3.048em wide, so a cell is 3.05em. The size is (grid width - gaps) / (cells in a row * 3.05).
+ */
+.neume-grid .neume {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0;
+}
+.neume-grid[data-row-size='8'] .neume {
+  font-size: min(3rem, calc((100cqi - 7 * 0.25rem) / (8 * 3.05)));
+}
+.neume-grid[data-row-size='4'] .neume {
+  font-size: min(2.5rem, calc((100cqi - 3 * 0.25rem) / (4 * 3.05)));
 }
 
 .neume[data-state='todo'] {

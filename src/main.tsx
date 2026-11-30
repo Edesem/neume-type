@@ -2,10 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DEFAULT_DRILL_ID, drills } from './core/drills';
 import { seededRandom } from './core/random';
-import { TEST_LENGTH } from './core/session';
+import { DEFAULT_DURATION } from './core/session';
 import { App } from './ui/App';
 import { createProgressStore } from './ui/progressStore';
-import { createGameStore } from './ui/store';
+import { createGameStore, NARROW_QUERY } from './ui/store';
 import './ui/fonts.css';
 import './ui/look.css';
 
@@ -30,12 +30,12 @@ const store = createGameStore({
   drillId: drills().some((d) => d.id === saved.drillId) ? saved.drillId : DEFAULT_DRILL_ID,
   showShortcuts: saved.showShortcuts,
   noRepeats: saved.noRepeats ?? false,
-  length: saved.length ?? TEST_LENGTH, // parse already dropped an invalid stored length
+  duration: saved.duration ?? DEFAULT_DURATION, // parse already dropped an invalid stored duration
   onComplete: (run) => progress.record(run),
   onConfigure: (settings) => progress.saveSettings(settings),
 });
 // Attached once, outside React, so re-renders and StrictMode cannot double-count a key press.
-store.attach(window, document);
+store.attach(window, document, window.matchMedia(NARROW_QUERY));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
