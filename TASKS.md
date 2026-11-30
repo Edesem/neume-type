@@ -213,3 +213,10 @@ Replace the 10/20/50 length with a time of 15, 30, 60 or 120 s (default 30), sho
 - **Done when:** SPEC section 3 and criteria 3, 4, 5, 8, 17, 19, 20 and 23 pass; `npm run check` passes and CI is green; `grep -rn "TEST_LENGTH\|LENGTH_OPTIONS\|length-" src e2e e2e-screenshots` finds nothing; the feature is reachable without `?debug`; screenshots regenerated.
 - **Verified by:** Vitest, Playwright with a controlled clock, mutation checks, owner review of the glyph sizes.
 - **Autonomous:** build yes; the glyph size on narrow screens needs the owner's judgement.
+
+## T2-settings. A box per setting (owner request 2026-11-30)
+
+Make the settings row look like Monkeytype's: one box per setting and none around the row, no setting titles, and shortcuts and repeats as single named buttons that are yellow when on. Shortcuts start off; repeats start on (repeats happen, as before).
+
+- **Done when:** SPEC section 3b and criterion 24 pass; `npm run check` passes and CI is green; screenshots regenerated.
+- **Verified by:** Playwright, screenshots, owner review of the look.
