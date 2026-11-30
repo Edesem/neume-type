@@ -41,9 +41,9 @@ test('after many advances there are still three rows of eight, from the same dra
   await expectGrid(page, SEED, 8 * ROW, ROW);
 });
 
-test('with avoid repeats on, 100 typed D-drill neumes across row advances never repeat', async ({ page }) => {
+test('with repeats off, 100 typed D-drill neumes across row advances never repeat', async ({ page }) => {
   await page.getByTestId('drill-KeyD').click();
-  await page.getByTestId('no-repeats').click();
+  await page.getByTestId('repeats').click();
   let previous = '';
   for (let i = 0; i < 100; i++) {
     const target = await currentTarget(page);

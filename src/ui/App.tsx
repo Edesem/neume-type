@@ -46,7 +46,7 @@ function Game({ store, progress, debug = false }: AppProps) {
         </button>
       </h1>
       <nav className="settings" aria-label="Practice options">
-        <SettingGroup label="drill">
+        <SettingBox group="drill">
           {allDrills.map((d) => (
             <button
               key={d.id}
@@ -62,8 +62,8 @@ function Game({ store, progress, debug = false }: AppProps) {
               {d.label}
             </button>
           ))}
-        </SettingGroup>
-        <SettingGroup label="time">
+        </SettingBox>
+        <SettingBox group="time">
           {DURATION_OPTIONS.map((n) => (
             <button
               key={n}
@@ -78,8 +78,8 @@ function Game({ store, progress, debug = false }: AppProps) {
               {n}
             </button>
           ))}
-        </SettingGroup>
-        <SettingGroup label="shortcuts">
+        </SettingBox>
+        <SettingBox>
           <button
             type="button"
             data-testid="show-shortcuts"
@@ -89,23 +89,23 @@ function Game({ store, progress, debug = false }: AppProps) {
               blurAfter(e);
             }}
           >
-            show
+            shortcuts
           </button>
-        </SettingGroup>
-        <SettingGroup label="repeats">
+        </SettingBox>
+        <SettingBox>
           <button
             type="button"
-            data-testid="no-repeats"
-            aria-pressed={state.noRepeats}
-            title="Never the same neume twice in a row"
+            data-testid="repeats"
+            aria-pressed={!state.noRepeats}
+            title="The same neume can come twice in a row"
             onClick={(e) => {
               store.configure({ noRepeats: !state.noRepeats });
               blurAfter(e);
             }}
           >
-            avoid
+            repeats
           </button>
-        </SettingGroup>
+        </SettingBox>
       </nav>
       {!hasPlayed(saved.progress) && (
         <p className="intro" data-testid="intro">
@@ -216,11 +216,11 @@ function NeumeBox({ state }: { state: SessionState }) {
   );
 }
 
-function SettingGroup({ label, children }: { label: string; children: ReactNode }) {
+/** One setting's box. `group` names a set of choices for screen readers; it is not shown. */
+function SettingBox({ group, children }: { group?: string; children: ReactNode }) {
   return (
-    <div className="setting-group" role="group" aria-label={label}>
-      <span className="setting-label">{label}</span>
-      <div className="setting-options">{children}</div>
+    <div className="setting-box" role={group && 'group'} aria-label={group}>
+      {children}
     </div>
   );
 }
