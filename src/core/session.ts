@@ -75,41 +75,34 @@ export function assertNoRepeatsPossible(pool: readonly KeymapEntry[], count: num
 }
 
 /**
- * Draw `count` neumes with replacement from entries not marked unverified, using the chances
+ * An endless draw of neumes with replacement from entries not marked unverified, using the chances
  * from `neumeChances` (docs/neume-weights.md). `random()` must return a number in [0, 1).
- * With `noRepeats`, no id appears twice in a row: later positions are drawn from the pool minus the
- * previous id with the chances renormalised (c_j / (1 - c_prev)). One `random()` per target either way.
+ * With `noRepeats`, no id appears twice in a row, across calls too: each draw after the first is
+ * from the pool minus the previous id with the chances renormalised (c_j / (1 - c_prev)), and it
+ * throws if the pool has no other entry. One `random()` per target either way.
  */
-export function sampleTargets(
+export function createSampler(
   random: () => number,
   entries: readonly KeymapEntry[] = drillPool(DEFAULT_DRILL_ID),
-  count: number = TEST_LENGTH,
   options: { noRepeats?: boolean } = {},
-): KeymapEntry[] {
+) {
   const pool = drawPool(entries);
   const chances = neumeChances(pool);
   let running = 0;
   const upTo = chances.map((p) => (running += p));
-  if (!options.noRepeats) {
-    return Array.from({ length: count }, () => {
+  /** Pool index of the last drawn entry; -1 before the first draw. */
+  let prev = -1;
+
+  const next = (): KeymapEntry => {
+    let chosen = -1;
+    if (!options.noRepeats || prev === -1) {
       const r = random();
       // First entry whose cumulative chance exceeds r. Rounding can leave the last total a hair
       // under 1, so fall back to the last entry.
-      const i = upTo.findIndex((edge) => r < edge);
-      return pool[i === -1 ? pool.length - 1 : i];
-    });
-  }
-
-  assertNoRepeatsPossible(pool, count);
-  const picked: KeymapEntry[] = [];
-  let prev = -1;
-  for (let n = 0; n < count; n++) {
-    let chosen = -1;
-    if (prev === -1) {
-      const r = random();
       chosen = upTo.findIndex((edge) => r < edge);
       if (chosen === -1) chosen = pool.length - 1;
     } else {
+      assertNoRepeatsPossible(pool, 2);
       // Scale into the room left without `prev`, then walk the chances skipping it.
       const r = random() * (1 - chances[prev]);
       let acc = 0;
@@ -125,10 +118,33 @@ export function sampleTargets(
       }
       if (chosen === -1) chosen = last; // rounding fell short: the last entry that is not `prev`
     }
-    picked.push(pool[chosen]);
     prev = chosen;
-  }
-  return picked;
+    return pool[chosen];
+  };
+
+  return {
+    next,
+    take(n: number): KeymapEntry[] {
+      if (!Number.isInteger(n) || n < 0) {
+        throw new Error(`createSampler: take needs a whole number of 0 or more, got ${n}`);
+      }
+      return Array.from({ length: n }, next);
+    },
+  };
+}
+
+/**
+ * The batch form of `createSampler`: draw `count` neumes. With `noRepeats` it throws before the first
+ * draw when `count` such neumes are impossible.
+ */
+export function sampleTargets(
+  random: () => number,
+  entries: readonly KeymapEntry[] = drillPool(DEFAULT_DRILL_ID),
+  count: number = TEST_LENGTH,
+  options: { noRepeats?: boolean } = {},
+): KeymapEntry[] {
+  if (options.noRepeats) assertNoRepeatsPossible(drawPool(entries), count);
+  return createSampler(random, entries, options).take(count);
 }
 
 const round = (value: number, decimals: number) => {
@@ -156,7 +172,7 @@ export function createSession(options: SessionOptions) {
 
   const restart = () => {
     // R15: the tracker's held set is left alone because keys are physically still down.
-    targets = sampleTargets(random, drillPool(drillId), length, { noRepeats });
+    targets = createSampler(random, drillPool(drillId), { noRepeats }).take(length);
     index = 0;
     errors = 0;
     attempts = 0;

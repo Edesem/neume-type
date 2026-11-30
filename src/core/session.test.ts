@@ -4,7 +4,14 @@ import { script } from '../test-utils/keyScript';
 import { drawPool, neumeChances } from './weights';
 import { seededRandom } from './random';
 import { drillPool, drills } from './drills';
-import { assertNoRepeatsPossible, createSession, LENGTH_OPTIONS, sampleTargets, TEST_LENGTH } from './session';
+import {
+  assertNoRepeatsPossible,
+  createSampler,
+  createSession,
+  LENGTH_OPTIONS,
+  sampleTargets,
+  TEST_LENGTH,
+} from './session';
 
 const pool = drawPool(keymap.filter((e) => e.table === 'quantity'));
 const chances = neumeChances(pool);
@@ -620,6 +627,56 @@ describe('sampleTargets with noRepeats', () => {
     expect(() => sampleTargets(() => 0, one, 2, { noRepeats: true })).toThrow('noRepeats needs at least 2');
     expect(sampleTargets(() => 0, one, 1, { noRepeats: true })).toHaveLength(1);
     expect(sampleTargets(() => 0, one, 3)).toHaveLength(3); // off: repeats are fine
+  });
+});
+
+describe('createSampler', () => {
+  it.each([false, true])('draws the same targets in chunks as in one batch (noRepeats %s)', (noRepeats) => {
+    for (const drill of drills()) {
+      const entries = drillPool(drill.id);
+      for (let seed = 1; seed <= 50; seed++) {
+        const sampler = createSampler(seededRandom(seed), entries, { noRepeats });
+        const chunked = [...sampler.take(7), ...sampler.take(9), ...sampler.take(34)];
+        expect(chunked.map((e) => e.id), `${drill.id} seed ${seed}`).toEqual(
+          sampleTargets(seededRandom(seed), entries, 50, { noRepeats }).map((e) => e.id),
+        );
+      }
+    }
+  });
+
+  it('on: does not repeat the last target of the previous take()', () => {
+    const three = keymap.slice(0, 3);
+    // 0 picks the first entry both times unless the sampler remembers the previous draw.
+    const sampler = createSampler(() => 0, three, { noRepeats: true });
+    expect([...sampler.take(1), ...sampler.take(1)]).toEqual([three[0], three[1]]);
+  });
+
+  it.each([false, true])('next() calls random() exactly once per target (noRepeats %s)', (noRepeats) => {
+    let calls = 0;
+    const source = seededRandom(7);
+    const counted = () => {
+      calls++;
+      return source();
+    };
+    const sampler = createSampler(counted, drillPool('KeyD'), { noRepeats });
+    expect(calls).toBe(0);
+    for (let i = 1; i <= 50; i++) {
+      sampler.next();
+      expect(calls).toBe(i);
+    }
+  });
+
+  it('on, with a 1-entry pool: the first next() works and the second throws', () => {
+    const sampler = createSampler(() => 0, [keymap[0]], { noRepeats: true });
+    expect(sampler.next()).toBe(keymap[0]);
+    expect(() => sampler.next()).toThrow('sampleTargets: noRepeats needs at least 2 drawable entries');
+  });
+
+  it('take() returns nothing for 0 and throws on a negative or non-integer count', () => {
+    const sampler = createSampler(() => 0, pool);
+    expect(sampler.take(0)).toEqual([]);
+    expect(() => sampler.take(-1)).toThrow('createSampler: take needs a whole number of 0 or more, got -1');
+    expect(() => sampler.take(1.5)).toThrow('createSampler: take needs a whole number of 0 or more, got 1.5');
   });
 });
 
