@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { drillPool, drills } from '../src/core/drills';
-import { VISIBLE_ROWS } from '../src/core/session';
+import { DURATION_OPTIONS, VISIBLE_ROWS } from '../src/core/session';
 import { keymap } from '../src/data/keymap';
 import { advanceTo, glyphText } from './helpers';
 
@@ -42,33 +42,78 @@ test('done neumes are near-white, untyped are dim, stats text keeps its grey', a
   expect(await stats.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(100, 102, 105)');
 });
 
-test('each setting is a group: a dim non-clickable title beside its selectable options', async ({ page }) => {
+test('each setting has its own box, above the neumes, and the row of settings has no background', async ({ page }) => {
   await page.goto('/?seed=1');
-  const groups = page.locator('.setting-group');
-  expect(await groups.count()).toBeGreaterThanOrEqual(4);
-  for (const group of await groups.all()) {
-    const label = group.locator('.setting-label');
-    await expect(label).toHaveCount(1);
-    expect(await label.locator('button').count()).toBe(0); // a title is never a control
-    expect(await group.locator('.setting-options button').count()).toBeGreaterThan(0);
+  const bg = (el: Element) => getComputedStyle(el).backgroundColor;
+  const clear = 'rgba(0, 0, 0, 0)';
+  expect(await page.locator('.settings').evaluate(bg)).toBe(clear);
+
+  const boxes = page.locator('.setting-box');
+  await expect(boxes).toHaveCount(4);
+  // Drill, time, shortcuts and repeats, one to a box.
+  for (const [n, id] of ['drill-all', 'time-30', 'show-shortcuts', 'repeats'].entries()) {
+    await expect(boxes.nth(n).getByTestId(id)).toBeVisible();
   }
-  // The title is visibly quieter than an unselected option.
-  const colour = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).color);
-  expect(await colour('.setting-label')).not.toBe(await colour('.setting-options button[aria-pressed="false"]'));
+  const pageBg = await page.locator('body').evaluate(bg);
+  for (const box of await boxes.all()) {
+    expect([pageBg, clear]).not.toContain(await box.evaluate(bg));
+  }
+
+  // At this width they sit side by side with space between them.
+  const rects = await boxes.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+  for (let i = 1; i < rects.length; i++) {
+    expect(rects[i].top).toBe(rects[0].top);
+    expect(rects[i].left - rects[i - 1].right).toBeGreaterThanOrEqual(8);
+  }
+  const gridBox = (await page.getByTestId('neume-grid').boundingBox())!;
+  expect(rects[0].bottom).toBeLessThanOrEqual(gridBox.y);
 });
 
-test('the settings sit in one bar and the options in chips, each on its own background', async ({ page }) => {
+test('no setting has a title: the boxes show only their buttons', async ({ page }) => {
   await page.goto('/?seed=1');
-  const bg = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  const page_ = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  const bar = await bg('.settings');
-  const chip = await bg('.setting-options');
-  expect(bar).not.toBe(page_);
-  expect(chip).not.toBe(bar);
-  expect(chip).not.toBe('rgba(0, 0, 0, 0)');
-  const barBox = (await page.locator('.settings').boundingBox())!;
-  const gridBox = (await page.getByTestId('neume-grid').boundingBox())!;
-  expect(barBox.y + barBox.height).toBeLessThanOrEqual(gridBox.y);
+  const buttons = [...drills().map((d) => d.label), ...DURATION_OPTIONS.map(String), 'shortcuts', 'repeats'];
+  await expect(page.locator('.settings button')).toHaveText(buttons);
+  const text = await page.locator('.settings').evaluate((el) => el.textContent);
+  expect(text).toBe(buttons.join(''));
+});
+
+const MUTED = 'rgb(100, 102, 105)';
+const ACCENT = 'rgb(226, 183, 20)';
+const BRIGHT = 'rgb(209, 208, 197)';
+
+test('the shortcuts button starts grey and is yellow while shortcuts are on', async ({ page }) => {
+  await page.goto('/?seed=1');
+  const button = page.getByRole('button', { name: 'shortcuts', exact: true });
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveCSS('color', MUTED);
+  await button.click();
+  await expect(button).toHaveCSS('color', ACCENT); // yellow at once, with the pointer still on it
+  await expect(page.getByTestId('hint')).toBeVisible();
+  await button.click();
+  await page.mouse.move(0, 0);
+  await expect(button).toHaveCSS('color', MUTED);
+  await expect(page.getByTestId('hint')).toHaveCount(0);
+});
+
+test('the repeats button starts yellow, and is grey once repeats are turned off', async ({ page }) => {
+  await page.goto('/?seed=1');
+  const button = page.getByRole('button', { name: 'repeats', exact: true });
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveCSS('color', ACCENT);
+  await expect(button).toHaveAttribute('title', 'The same neume can come twice in a row');
+  await button.click();
+  await page.mouse.move(0, 0);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveCSS('color', MUTED);
+});
+
+test('hovering an unselected option brightens its text and adds no background', async ({ page }) => {
+  await page.goto('/?seed=1');
+  const button = page.getByTestId('time-15');
+  await expect(button).toHaveCSS('color', MUTED);
+  await button.hover();
+  await expect(button).toHaveCSS('color', BRIGHT);
+  await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
 test('the errors and attempts line is hidden by default and shown with ?debug', async ({ page }) => {
