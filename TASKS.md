@@ -205,3 +205,11 @@ Owner decision 2026-11-19: U+E19B is the guide's "Soft Chromatic Ga fthora" (the
 Owner choice 2026-11-28: Petastē with Ison on the dark background.
 
 - **Done when:** `npm run check` passes and CI is green; the page links the SVG icon and it is served; a browser test shows it matches the font's U+E040 in the accent colour on the background tile; SPEC section 6 and criterion 21 are updated.
+
+## T1-timed. Timed mode, a countdown and three rows (owner request 2026-11-30)
+
+Replace the 10/20/50 length with a time of 15, 30, 60 or 120 s (default 30), shown as a countdown at the top left of the neume box. Show three rows of neumes (8 each, 4 each at 36rem and below), supplied endlessly; when the current neume reaches the third row, that row becomes the first. Delete the old count-based personal bests. Two units: an incremental sampler, then the feature.
+
+- **Done when:** SPEC section 3 and criteria 3, 4, 5, 8, 17, 19, 20 and 23 pass; `npm run check` passes and CI is green; `grep -rn "TEST_LENGTH\|LENGTH_OPTIONS\|length-" src e2e e2e-screenshots` finds nothing; the feature is reachable without `?debug`; screenshots regenerated.
+- **Verified by:** Vitest, Playwright with a controlled clock, mutation checks, owner review of the glyph sizes.
+- **Autonomous:** build yes; the glyph size on narrow screens needs the owner's judgement.

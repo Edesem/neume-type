@@ -40,14 +40,15 @@ Use these. Do not write a second version.
 
 ### Sampling and weights
 
-- **Canonical:** `sampleTargets` in `src/core/session.ts`, and `drawPool` and `neumeChances` in `src/core/weights.ts`. `drawPool(entries)` is the only place that filters out `unverified` entries; `neumeChances` takes its result and throws on an unverified entry.
-- `createSampler` in `src/core/session.ts` is the one draw loop; `sampleTargets` is its batch form.
+- **Canonical:** `createSampler` in `src/core/session.ts` is the one draw loop (the session keeps one per run); `sampleTargets` is its batch form. `drawPool` and `neumeChances` are in `src/core/weights.ts`: `drawPool(entries)` is the only place that filters out `unverified` entries; `neumeChances` takes its result and throws on an unverified entry.
 - Chances are in **pool order** (entries not marked `unverified`), not keymap order. Look a chance up by finding the entry in the pool, never by its keymap index.
 
 ### Randomness and time
 
 - **Canonical:** inject them. `createSession({ random, now })`. Use `seededRandom` from `src/core/random.ts` for repeatable draws.
 - Never call `Math.random`, `Date.now` or `performance.now` inside `src/core`. Only `src/main.tsx` supplies the real ones.
+- The store ticks the session (`session.tick()`) while a run is going; core never reads a clock except the injected `now`.
+- The store tells the session the row size from `NARROW_QUERY` (`src/ui/store.ts`, the only place the breakpoint is written). CSS follows `data-row-size`; do not repeat the breakpoint in a media query.
 
 ### Errors and impossible input
 
@@ -72,6 +73,7 @@ if (pool.length === 0) throw new Error('drawPool: no verified entries');
 - **Canonical:** `src/ui/look.css` holds all rules and all colour variables. `src/ui/fonts.css` holds only `@font-face`.
 - Select by class name or `data-state`. `data-testid` is for tests only; never use it in a CSS selector.
 - Name a colour variable after its use (`--neume-done`, `--text-muted`, `--text-button`), and rename it when its use changes. `src/ui/styles.test.ts` checks these rules.
+- Glyph size in the rows is per drill: `--cell-em` in `look.css`, selected by the grid's `data-drill`. A new drill, or a wider entry in a drill, needs its factor there; `e2e/look.spec.ts` checks the fit of every drill.
 
 ### Unit tests
 
@@ -85,7 +87,8 @@ const text = readFileSync(new URL('../../docs/neume-weights.md', import.meta.url
 
 ### End-to-end tests
 
-- **Canonical:** `e2e/helpers.ts` (`typeChord`, `currentTarget`, `currentIndex`, `advanceTo`, `counts`, `findSeed`, `targetsFor`; use `physicalCode` from `src/core/chord.ts`). Import them. Never copy them into a spec file.
+- **Canonical:** `e2e/helpers.ts` (`typeChord`, `currentTarget`, `currentIndex`, `advanceTo`, `playFor`, `counts`, `findSeed`, `targetsFor`, `afterRestart`, `expectGrid`, `glyphText`, `frozenClock`, `endRun`; use `physicalCode` from `src/core/chord.ts`). Import them. Never copy them into a spec file.
+- A run ends by time. Call `frozenClock(page)` before `goto`, then `endRun(page)` or `page.clock.runFor`. Never wait in real time for a deadline. Also freeze the clock in a test that types for long.
 - To get a specific neume, use `findSeed(predicate)` and load `/?seed=N`.
 
 ```ts
@@ -113,7 +116,7 @@ await page.goto(`/?seed=${seed}`);
 6. Put every game fact in `src/core/session.ts`. The store and components hold no game state of their own. *Reason: duplicate state in two layers.* (A3)
 7. Do not import `react`, `react-dom` or anything from `src/ui` into `src/core` or `src/data`, and do not use `window` or `document` there. An ESLint rule in `eslint.config.js` enforces this (also bans `Math.random` and `Date.now` there), tested in `src/core/boundary.test.ts`. *Reason: the boundary is unenforced and the core must stay framework-free.* (A17)
 8. Do not do work on every key press that only a debug view uses. *Reason: `lastKey` re-renders the app on every keydown, including ignored keys.* (A13)
-9. Read sizes from the data (`targets.length`, `keymap.length`, `TEST_LENGTH`). Do not type `20` or `61` into new logic or new tests. *Reason: the test length was once typed into the session and most spec files; the session now derives it from `targets.length`.* (A4)
+9. Read sizes from the data (`keymap.length`, `VIEW_MAX`, `ROW_SIZES`, `VISIBLE_ROWS`, `DURATION_OPTIONS`). Do not type `24`, `30` or `61` into new logic or new tests. *Reason: the old test length was once typed into the session and most spec files, which then all had to change together.* (A4)
 10. A key in `MODIFIERS` can now score on its own (it fires on release, see SPEC R6 and `SOLO_TRIGGERS` in `src/core/chord.ts`), but adding a keymap entry whose trigger is a modifier still needs the owner's approval, because SPEC criterion 1 says no entry does. *Reason: A4.* (A4)
 
 ### Tests

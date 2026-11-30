@@ -4,13 +4,21 @@ import { script } from '../test-utils/keyScript';
 import { drawPool, neumeChances } from './weights';
 import { seededRandom } from './random';
 import { drillPool, drills } from './drills';
+import { physicalCode } from './chord';
 import {
   assertNoRepeatsPossible,
   createSampler,
   createSession,
-  LENGTH_OPTIONS,
+  DEFAULT_DURATION,
+  DEFAULT_ROW_SIZE,
+  DURATION_OPTIONS,
+  ROW_SIZES,
   sampleTargets,
-  TEST_LENGTH,
+  VIEW_MAX,
+  VISIBLE_ROWS,
+  type CompletedRun,
+  type SessionOptions,
+  type SessionState,
 } from './session';
 
 const pool = drawPool(keymap.filter((e) => e.table === 'quantity'));
@@ -34,6 +42,34 @@ function clock() {
   let t = 0;
   return { now: () => t, set: (v: number) => (t = v), add: (v: number) => (t += v) };
 }
+
+type Session = ReturnType<typeof createSession>;
+
+/** Press and release one key. */
+function press(session: Session, code: string) {
+  session.handle({ type: 'down', code });
+  session.handle({ type: 'up', code });
+}
+
+/** Type the current neume correctly, `n` times over. */
+function typeCorrect(session: Session, n: number) {
+  for (let i = 0; i < n; i++) {
+    const { targets, index } = session.state();
+    const { modifiers, trigger } = targets[index];
+    for (const m of modifiers) session.handle({ type: 'down', code: physicalCode(m) });
+    press(session, trigger);
+    for (const m of [...modifiers].reverse()) session.handle({ type: 'up', code: physicalCode(m) });
+    if (session.state().index !== index + 1) throw new Error(`typeCorrect: neume ${index} was not accepted`);
+  }
+}
+
+/** Let the chosen time pass and tick, which ends a running test. */
+function endByTime(session: Session, c: ReturnType<typeof clock>) {
+  c.add(session.state().duration * 1000);
+  session.tick();
+}
+
+const adjacentRepeats = (t: readonly { id: string }[]) => t.some((e, i) => i > 0 && e.id === t[i - 1].id);
 
 /** Play a script into a session, advancing the fake clock on waits. */
 function play(steps: string[], targetIds: string[]) {
@@ -120,25 +156,25 @@ describe('R15 restart', () => {
     const first = session.state().targets.map((t) => t.id);
     session.restart();
     const second = session.state().targets.map((t) => t.id);
-    expect(second).toHaveLength(TEST_LENGTH);
+    expect(second).toHaveLength(VIEW_MAX);
     expect(second).not.toEqual(first);
   });
 });
 
 describe('criterion 3: sampling', () => {
   it('draws 20 neumes with replacement', () => {
-    const t = sampleTargets(() => 0, pool);
+    const t = sampleTargets(() => 0, pool, 20);
     expect(t).toHaveLength(20);
     expect(new Set(t.map((e) => e.id)).size).toBe(1);
   });
 
   it('maps the random range onto the pool in keymap order, ends included', () => {
-    expect(sampleTargets(() => 0, pool)[0]).toBe(pool[0]);
-    expect(sampleTargets(() => 0.999999, pool)[0]).toBe(pool[pool.length - 1]);
+    expect(sampleTargets(() => 0, pool, VIEW_MAX)[0]).toBe(pool[0]);
+    expect(sampleTargets(() => 0.999999, pool, VIEW_MAX)[0]).toBe(pool[pool.length - 1]);
   });
 
   it('throws on an empty pool', () => {
-    expect(() => sampleTargets(() => 0, [{ ...keymap[0], status: 'unverified' }])).toThrow(
+    expect(() => sampleTargets(() => 0, [{ ...keymap[0], status: 'unverified' }], VIEW_MAX)).toThrow(
       'drawPool: no verified entries',
     );
   });
@@ -149,71 +185,44 @@ describe('criterion 3: sampling', () => {
       ...keymap.slice(0, 5),
     ];
     for (let k = 0; k < 200; k++) {
-      const draws = sampleTargets(() => k / 200, entries);
+      const draws = sampleTargets(() => k / 200, entries, VIEW_MAX);
       expect(draws.some((e) => e.status === 'unverified')).toBe(false);
     }
   });
 });
 
 describe('criterion 4: scoring', () => {
-  function fullRun(errors: number) {
+  /** A whole run on J targets: `errors` wrong keys, `correct` right ones, then the time runs out. */
+  function timedRun(errors: number, correct: number, duration: number = DEFAULT_DURATION) {
     const c = clock();
-    const session = createSession({ random: () => 0, now: c.now }); // all targets are J
+    const session = createSession({ random: () => 0, now: c.now, duration }); // all targets are J
     c.set(1000);
-    for (let i = 0; i < errors; i++) session.handle({ type: 'down', code: 'KeyH' });
-    for (let i = 0; i < TEST_LENGTH; i++) {
-      c.set(i === TEST_LENGTH - 1 ? 41000 : 1000 + i * 1000);
-      session.handle({ type: 'down', code: 'KeyJ' });
-      session.handle({ type: 'up', code: 'KeyJ' });
-    }
+    for (let i = 0; i < errors; i++) press(session, 'KeyH');
+    for (let i = 0; i < correct; i++) press(session, 'KeyJ');
+    endByTime(session, c);
     return session;
   }
 
-  it('matches the SPEC example: 40000 ms, 5 errors gives 40.00 s, 30.0/min, 80.0%', () => {
-    const state = fullRun(5).state();
-    expect(state.results).toEqual({ totalSeconds: 40, neumesPerMinute: 30, accuracyPercent: 80 });
+  it('matches the SPEC example: 30 s, 5 errors and 20 correct gives 30.00 s, 40.0/min, 80.0%', () => {
+    const state = timedRun(5, 20, 30).state();
+    expect(state.results).toEqual({ totalSeconds: 30, neumesPerMinute: 40, accuracyPercent: 80 });
     expect(state.attempts).toBe(25);
   });
 
-  it('rounds seconds to 2 decimals, rate and accuracy to 1', () => {
-    const c = clock();
-    const session = createSession({ random: () => 0, now: c.now });
-    c.set(0);
-    session.handle({ type: 'down', code: 'KeyH' });
-    for (let i = 0; i < TEST_LENGTH; i++) {
-      c.set(i === TEST_LENGTH - 1 ? 33333 : 100);
-      session.handle({ type: 'down', code: 'KeyJ' });
-      session.handle({ type: 'up', code: 'KeyJ' });
-    }
-    // 20 / (33.333 / 60) = 36.0004 per minute; 20/21 = 95.238%.
-    expect(session.state().results).toEqual({ totalSeconds: 33.33, neumesPerMinute: 36, accuracyPercent: 95.2 });
+  it('rounds accuracy to 1 decimal, down and up', () => {
+    expect(timedRun(1, 20).state().results?.accuracyPercent).toBe(95.2); // 20/21 = 95.238...
+    expect(timedRun(1, 2).state().results?.accuracyPercent).toBe(66.7); // 2/3 = 66.666...
   });
 
-  it('rounds the rate to 1 decimal, down and up', () => {
-    const rate = (ms: number) => {
-      const c = clock();
-      const session = createSession({ random: () => 0, now: c.now });
-      c.set(0);
-      session.handle({ type: 'down', code: 'KeyJ' });
-      session.handle({ type: 'up', code: 'KeyJ' });
-      for (let i = 1; i < TEST_LENGTH; i++) {
-        c.set(i === TEST_LENGTH - 1 ? ms : 1);
-        session.handle({ type: 'down', code: 'KeyJ' });
-        session.handle({ type: 'up', code: 'KeyJ' });
-      }
-      return session.state().results?.neumesPerMinute;
-    };
-    expect(rate(37000)).toBe(32.4); // 32.432...
-    expect(rate(41000)).toBe(29.3); // 29.268...
+  it('rates correct neumes over the chosen time: 7 in 15 s is 28.0 per minute, 7 in 120 s is 3.5', () => {
+    expect(timedRun(0, 7, 15).state().results).toEqual({ totalSeconds: 15, neumesPerMinute: 28, accuracyPercent: 100 });
+    expect(timedRun(0, 7, 120).state().results).toEqual({
+      totalSeconds: 120, neumesPerMinute: 3.5, accuracyPercent: 100,
+    });
   });
 
-  it('gives a null rate, not Infinity or NaN, when the run took zero time', () => {
-    const session = createSession({ random: () => 0, now: () => 5 }); // frozen clock
-    for (let i = 0; i < TEST_LENGTH; i++) {
-      session.handle({ type: 'down', code: 'KeyJ' });
-      session.handle({ type: 'up', code: 'KeyJ' });
-    }
-    expect(session.state().results).toEqual({ totalSeconds: 0, neumesPerMinute: null, accuracyPercent: 100 });
+  it('gives a null rate, not 0, Infinity or NaN, when no neume was correct', () => {
+    expect(timedRun(1, 0).state().results).toEqual({ totalSeconds: 30, neumesPerMinute: null, accuracyPercent: 0 });
   });
 
   it('starts the clock at the first attempt, right or wrong', () => {
@@ -235,11 +244,11 @@ describe('criterion 4: scoring', () => {
     expect(session.state().startedAt).toBe(2000);
   });
 
-  it('stops the clock at neume 20 and ignores later attempts', () => {
-    const session = fullRun(0);
+  it('stops at the deadline and ignores later attempts', () => {
+    const session = timedRun(0, 20);
     const done = session.state();
     expect(done.done).toBe(true);
-    expect(done.endedAt).toBe(41000);
+    expect(done.endedAt).toBe(31000);
     expect(done.results?.accuracyPercent).toBe(100);
     session.handle({ type: 'down', code: 'KeyH' });
     session.handle({ type: 'down', code: 'KeyJ' });
@@ -280,50 +289,442 @@ describe('D1 hint', () => {
   });
 });
 
-describe('test length comes from the targets', () => {
-  const press = (session: ReturnType<typeof createSession>, code: string) => {
-    session.handle({ type: 'down', code });
-    session.handle({ type: 'up', code });
-  };
-  const run = (length: number, errors: number) => {
-    const c = clock();
-    const session = createSession({ random: () => 0, now: c.now, length }); // all targets are J
-    for (let i = 0; i < errors; i++) press(session, 'KeyH');
-    for (let i = 0; i < length; i++) {
-      c.set(i === length - 1 ? 30000 : 0);
-      press(session, 'KeyJ');
-    }
-    return session;
-  };
+const FULL = DEFAULT_DURATION * 1000;
 
-  it('a session of length 5 is done after 5 correct attempts and rates by 5', () => {
-    const session = run(5, 0);
-    expect(session.state().targets).toHaveLength(5);
-    expect(session.state()).toMatchObject({ done: true, index: 5 });
-    expect(session.state().results).toEqual({ totalSeconds: 30, neumesPerMinute: 10, accuracyPercent: 100 });
+/** A session on J targets whose run started at `start` with one correct neume. */
+function started(start = 1000, over: Partial<SessionOptions> = {}) {
+  const c = clock();
+  const runs: CompletedRun[] = [];
+  const session = createSession({ random: () => 0, now: c.now, onComplete: (r) => runs.push(r), ...over });
+  c.set(start);
+  press(session, 'KeyJ');
+  return { c, session, runs };
+}
+
+describe('a run ends on time, not at a neume count', () => {
+  it('does not end however many neumes are typed', () => {
+    const session = createSession({ random: seededRandom(1), now: () => 0 });
+    typeCorrect(session, 100);
+    expect(session.state()).toMatchObject({ done: false, running: true, index: 100, results: null });
   });
 
-  it('accuracy uses targets.length', () => {
-    expect(run(5, 1).state().results?.accuracyPercent).toBe(83.3);
-  });
-
-  it('attempts after the last of 5 targets are ignored', () => {
-    const session = run(5, 0);
+  it('attempts after the end are ignored', () => {
+    const { c, session } = started();
+    endByTime(session, c);
     press(session, 'KeyH');
     press(session, 'KeyJ');
-    expect(session.state()).toMatchObject({ attempts: 5, errors: 0, index: 5 });
+    expect(session.state()).toMatchObject({ attempts: 1, errors: 0, index: 1, done: true });
   });
 
-  it('restart keeps the length', () => {
-    const session = run(5, 0);
+  it('restart keeps the duration', () => {
+    const { c, session } = started(0, { duration: 15 });
+    endByTime(session, c);
     session.restart();
-    expect(session.state().targets).toHaveLength(5);
+    expect(session.state()).toMatchObject({ duration: 15, done: false });
   });
 
-  it('createSession throws on a length that is not a positive integer', () => {
-    for (const length of [0, -1, 2.5]) {
-      expect(() => createSession({ random: () => 0, now: () => 0, length })).toThrow(/length/);
+  it('createSession throws on a duration that is not one of the options', () => {
+    for (const duration of [0, -1, 2.5, 20]) {
+      expect(() => createSession({ random: () => 0, now: () => 0, duration })).toThrow(/duration/);
     }
+  });
+
+  it('is still running one millisecond before the deadline', () => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL - 1);
+    session.tick();
+    expect(session.state()).toMatchObject({ running: true, done: false, endedAt: null, remainingSeconds: 1 });
+    expect(runs).toHaveLength(0);
+  });
+
+  it('a tick at the deadline ends the run there and records it once', () => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL);
+    expect(session.tick()).toBe(true);
+    expect(session.state()).toMatchObject({ done: true, running: false, endedAt: 1000 + FULL, remainingSeconds: 0 });
+    expect(runs.map((r) => r.duration)).toEqual([DEFAULT_DURATION]);
+    c.add(5000);
+    expect(session.tick()).toBe(false);
+    expect(runs).toHaveLength(1);
+  });
+
+  it('a tick that comes late still ends the run at the deadline', () => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL + 5000);
+    expect(session.tick()).toBe(true);
+    expect(session.state().endedAt).toBe(1000 + FULL);
+    expect(runs[0].results).toEqual({ totalSeconds: 30, neumesPerMinute: 2, accuracyPercent: 100 });
+  });
+
+  it('an attempt after the deadline with no tick ends the run there, and is not counted or judged', () => {
+    const { c, session, runs } = started(1000);
+    const before = session.state();
+    c.set(1000 + FULL + 5000);
+    const result = session.handle({ type: 'down', code: 'KeyH' });
+    expect(result).toMatchObject({ kind: 'attempt', preventDefault: true });
+    expect(session.state()).toMatchObject({
+      done: true, endedAt: 1000 + FULL, attempts: 1, errors: 0, index: 1, lastAttemptWrong: false,
+    });
+    expect(session.state().tallies).toEqual(before.tallies);
+    expect(runs.map((r) => r.results.accuracyPercent)).toEqual([100]);
+  });
+
+  it('an attempt exactly at the deadline is too late', () => {
+    const { c, session } = started(1000);
+    c.set(1000 + FULL);
+    press(session, 'KeyJ');
+    expect(session.state()).toMatchObject({ done: true, attempts: 1, index: 1 });
+  });
+
+  it('an attempt one millisecond before the deadline counts', () => {
+    const { c, session } = started(1000);
+    c.set(1000 + FULL - 1);
+    press(session, 'KeyJ');
+    expect(session.state()).toMatchObject({ done: false, attempts: 2, index: 2 });
+  });
+
+  it('one attempt and nothing more still ends with results at the deadline', () => {
+    const c = clock();
+    const session = createSession({ random: () => 0, now: c.now });
+    press(session, 'KeyH');
+    endByTime(session, c);
+    expect(session.state().results).toEqual({ totalSeconds: 30, neumesPerMinute: null, accuracyPercent: 0 });
+  });
+});
+
+describe('the countdown', () => {
+  it('is null before the first attempt, and a modifier does not start it', () => {
+    const session = createSession({ random: () => 0, now: () => 500 });
+    expect(session.state()).toMatchObject({ remainingSeconds: null, running: false });
+    press(session, 'KeyS');
+    expect(session.state()).toMatchObject({ remainingSeconds: null, running: false });
+  });
+
+  it.each(['KeyJ', 'KeyH'])('shows the whole duration at the first attempt (%s)', (code) => {
+    const session = createSession({ random: () => 0, now: () => 500 });
+    press(session, code);
+    expect(session.state()).toMatchObject({ remainingSeconds: DEFAULT_DURATION, running: true });
+  });
+
+  it('shows the whole duration at a first attempt whatever fraction the clock reads', () => {
+    for (const duration of DURATION_OPTIONS) {
+      for (let k = 0; k < 500; k++) {
+        const at = k * 7.1 + 0.1;
+        const session = createSession({ random: () => 0, now: () => at, duration });
+        press(session, 'KeyJ');
+        expect(session.state().remainingSeconds, `${duration} s from ${at}`).toBe(duration);
+      }
+    }
+  });
+
+  it('counts whole seconds down, and tick says whether the number changed', () => {
+    const { c, session } = started(1000);
+    const at = (ms: number) => {
+      c.set(1000 + ms);
+      return [session.tick(), session.state().remainingSeconds];
+    };
+    expect(at(1)).toEqual([false, 30]);
+    expect(at(999)).toEqual([false, 30]);
+    expect(at(1000)).toEqual([true, 29]);
+    expect(at(1001)).toEqual([false, 29]);
+    expect(at(29_000)).toEqual([true, 1]);
+  });
+
+  it('moves on at an attempt too', () => {
+    const { c, session } = started(1000);
+    c.set(3500);
+    press(session, 'KeyJ');
+    expect(session.state().remainingSeconds).toBe(28);
+  });
+
+  it('tick before the start and after the end returns false and changes nothing', () => {
+    const c = clock();
+    const session = createSession({ random: () => 0, now: c.now });
+    const fresh = session.state();
+    c.set(100_000);
+    expect(session.tick()).toBe(false);
+    expect(session.state()).toEqual(fresh);
+    press(session, 'KeyJ');
+    endByTime(session, c);
+    const finished = session.state();
+    c.add(100_000);
+    expect(session.tick()).toBe(false);
+    expect(session.state()).toEqual(finished);
+  });
+});
+
+describe('restart and configure around the deadline', () => {
+  const actions: [string, (s: Session) => void][] = [
+    ['restart', (s) => s.restart()],
+    ['configure', (s) => s.configure({ showShortcuts: true })],
+  ];
+
+  it.each(actions)('after the deadline, %s records the finished run once and then restarts', (_name, act) => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL + 1);
+    act(session);
+    expect(runs.map((r) => r.results)).toEqual([{ totalSeconds: 30, neumesPerMinute: 2, accuracyPercent: 100 }]);
+    expect(session.state()).toMatchObject({ done: false, running: false, remainingSeconds: null, attempts: 0 });
+    c.add(FULL);
+    session.tick();
+    expect(runs).toHaveLength(1);
+  });
+
+  it.each(actions)('before the deadline, %s discards the run without recording it', (_name, act) => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL - 1);
+    act(session);
+    c.add(FULL * 2);
+    session.tick();
+    expect(runs).toHaveLength(0);
+    expect(session.state()).toMatchObject({ done: false, attempts: 0 });
+  });
+
+  it('configure records the late run with the settings it ran under', () => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL);
+    session.configure({ drillId: 'KeyR', showShortcuts: true, duration: 60 });
+    expect(runs).toMatchObject([{ drillId: 'all', practice: false, duration: 30 }]);
+  });
+
+  it('configure to a time shorter than the time already used records nothing', () => {
+    const { c, session, runs } = started(1000);
+    c.set(21_000);
+    session.configure({ duration: 15 });
+    expect(runs).toHaveLength(0);
+  });
+
+  it('a configure that throws changes nothing, even after the deadline', () => {
+    const { c, session, runs } = started(1000);
+    c.set(1000 + FULL);
+    const before = session.state();
+    expect(() => session.configure({ duration: 20 })).toThrow(/duration/);
+    expect(session.state()).toEqual(before);
+    expect(runs).toHaveLength(0);
+  });
+});
+
+describe('three rows and an endless supply', () => {
+  const ADVANCE = (VISIBLE_ROWS - 1) * DEFAULT_ROW_SIZE;
+  const fresh = (over: Partial<SessionOptions> = {}) =>
+    createSession({ random: seededRandom(11), now: () => 0, ...over });
+
+  it('a fresh session shows the first of VIEW_MAX targets', () => {
+    const state = fresh().state();
+    expect(state.viewStart).toBe(0);
+    expect(state.targets).toHaveLength(VIEW_MAX);
+  });
+
+  it('advances when the current neume reaches the third row, and not before', () => {
+    const session = fresh();
+    typeCorrect(session, ADVANCE - 1);
+    expect(session.state()).toMatchObject({ viewStart: 0, index: ADVANCE - 1 });
+    expect(session.state().targets).toHaveLength(VIEW_MAX);
+    typeCorrect(session, 1);
+    expect(session.state()).toMatchObject({ viewStart: ADVANCE, index: ADVANCE });
+    expect(session.state().targets).toHaveLength(ADVANCE + VIEW_MAX);
+  });
+
+  it('keeps every earlier target and appends the new ones, leaving older snapshots alone', () => {
+    const session = fresh();
+    const before = session.state().targets;
+    const copy = [...before];
+    typeCorrect(session, ADVANCE);
+    expect(session.state().targets.slice(0, VIEW_MAX)).toEqual(copy);
+    expect(before).toEqual(copy);
+  });
+
+  it('a wrong attempt at the boundary does not advance', () => {
+    const session = createSession({ random: () => 0, now: () => 0 }); // all J
+    typeCorrect(session, ADVANCE - 1);
+    press(session, 'KeyH');
+    expect(session.state()).toMatchObject({ viewStart: 0, index: ADVANCE - 1 });
+    expect(session.state().targets).toHaveLength(VIEW_MAX);
+  });
+
+  it('keeps the current neume in the first two rows over five advances', () => {
+    const session = fresh();
+    for (let n = 0; n < 5 * ADVANCE; n++) {
+      typeCorrect(session, 1);
+      const { viewStart, index, targets } = session.state();
+      expect(viewStart % DEFAULT_ROW_SIZE).toBe(0);
+      expect(index).toBeGreaterThanOrEqual(viewStart);
+      expect(index).toBeLessThan(viewStart + ADVANCE);
+      expect(targets).toHaveLength(viewStart + VIEW_MAX);
+    }
+    expect(session.state().viewStart).toBe(5 * ADVANCE);
+  });
+
+  it.each([false, true])(
+    'draws the same seeded stream as one batch, one random() per target (noRepeats %s)',
+    (noRepeats) => {
+      let calls = 0;
+      const source = seededRandom(11);
+      const session = fresh({ random: () => (calls++, source()), noRepeats });
+      typeCorrect(session, 3 * ADVANCE);
+      const { targets } = session.state();
+      expect(targets).toEqual(sampleTargets(seededRandom(11), drillPool('all'), targets.length, { noRepeats }));
+      expect(calls).toBe(VIEW_MAX + 3 * ADVANCE);
+    },
+  );
+
+  it('a restart carries on from where the last run left the stream', () => {
+    const session = fresh();
+    typeCorrect(session, ADVANCE);
+    session.restart();
+    const used = VIEW_MAX + ADVANCE;
+    expect(session.state()).toMatchObject({ viewStart: 0, index: 0 });
+    expect(session.state().targets).toEqual(
+      sampleTargets(seededRandom(11), drillPool('all'), used + VIEW_MAX).slice(used),
+    );
+  });
+
+  it('with avoid repeats, never repeats across an extension', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const session = createSession({ random: seededRandom(seed), now: () => 0, drillId: 'KeyD', noRepeats: true });
+      typeCorrect(session, 3 * ADVANCE);
+      const { targets } = session.state();
+      expect(targets.length).toBeGreaterThan(VIEW_MAX);
+      expect(adjacentRepeats(targets), `seed ${seed}`).toBe(false);
+    }
+  });
+});
+
+describe('the row size', () => {
+  const [NARROW, WIDE] = ROW_SIZES;
+  const fresh = (over: Partial<SessionOptions> = {}) =>
+    createSession({ random: seededRandom(4), now: () => 0, ...over });
+  /** The current neume is in the first two rows, and all three rows are drawn. */
+  const expectInView = (state: SessionState, rowSize: number) => {
+    expect(state.rowSize).toBe(rowSize);
+    expect(state.viewStart % rowSize).toBe(0);
+    expect(state.index).toBeGreaterThanOrEqual(state.viewStart);
+    expect(state.index).toBeLessThan(state.viewStart + (VISIBLE_ROWS - 1) * rowSize);
+    expect(state.targets.length).toBeGreaterThanOrEqual(state.viewStart + VISIBLE_ROWS * rowSize);
+  };
+
+  it('offers rows of 4 or 8 neumes, three of them, with 8 as the default', () => {
+    expect([ROW_SIZES, DEFAULT_ROW_SIZE, VISIBLE_ROWS, VIEW_MAX]).toEqual([[4, 8], 8, 3, 24]);
+    expect(fresh().state().rowSize).toBe(8);
+    expect(fresh({ rowSize: NARROW }).state().rowSize).toBe(4);
+  });
+
+  it('createSession and setRowSize throw on any other size, and change nothing', () => {
+    expect(() => fresh({ rowSize: 6 })).toThrow(/row size/);
+    const session = fresh();
+    const before = session.state();
+    for (const bad of [0, 6, 12]) expect(() => session.setRowSize(bad)).toThrow(/row size/);
+    expect(session.state()).toEqual(before);
+  });
+
+  it.each(ROW_SIZES)('draws VIEW_MAX targets at the start with rows of %s', (rowSize) => {
+    let calls = 0;
+    const session = createSession({ random: () => (calls++, 0), now: () => 0, rowSize });
+    expect(calls).toBe(VIEW_MAX);
+    expect(session.state().targets).toHaveLength(VIEW_MAX);
+  });
+
+  it('with rows of 4 advances at the 8th neume, drawing only what the three rows still need', () => {
+    let calls = 0;
+    const session = createSession({ random: () => (calls++, 0), now: () => 0, rowSize: NARROW }); // all J
+    typeCorrect(session, 2 * NARROW - 1);
+    expect(session.state().viewStart).toBe(0);
+    typeCorrect(session, 1);
+    expect(session.state()).toMatchObject({ viewStart: 2 * NARROW, index: 2 * NARROW });
+    expect(calls).toBe(VIEW_MAX); // 8 + 12 is still inside the first draw
+    typeCorrect(session, 2 * NARROW);
+    expect(session.state().viewStart).toBe(4 * NARROW);
+    expect(calls).toBe(4 * NARROW + VISIBLE_ROWS * NARROW);
+    expectInView(session.state(), NARROW);
+  });
+
+  it('setRowSize returns false for the same size and true for a new one', () => {
+    const session = fresh();
+    expect(session.setRowSize(WIDE)).toBe(false);
+    expect(session.setRowSize(NARROW)).toBe(true);
+    expect(session.setRowSize(NARROW)).toBe(false);
+  });
+
+  it('setRowSize before a run shows the first rows of the same targets', () => {
+    const session = fresh();
+    const before = session.state().targets;
+    session.setRowSize(NARROW);
+    expect(session.state().viewStart).toBe(0);
+    expect(session.state().targets).toEqual(before);
+  });
+
+  it('setRowSize during a run changes the view only: the run, the clock and the targets carry on', () => {
+    const c = clock();
+    const runs: CompletedRun[] = [];
+    const session = fresh({ now: c.now, onComplete: (r) => runs.push(r) });
+    c.set(1000);
+    typeCorrect(session, 13);
+    press(session, 'KeyH');
+    c.set(4500);
+    session.tick();
+    const before = session.state();
+    expect(session.setRowSize(NARROW)).toBe(true);
+    const after = session.state();
+    const { targets, viewStart, rowSize, ...rest } = before;
+    expect(after).toMatchObject(rest);
+    expect(after.targets.slice(0, targets.length)).toEqual(targets);
+    expect([viewStart, rowSize]).toEqual([0, WIDE]);
+    expect(after.rowSize).toBe(NARROW);
+    expect(runs).toHaveLength(0);
+    c.set(1000 + FULL);
+    session.tick();
+    expect(session.state().endedAt).toBe(1000 + FULL);
+  });
+
+  it('setRowSize leaves the held keys alone', () => {
+    const session = createSession({ random: rigged([SL]), now: () => 0 });
+    session.handle({ type: 'down', code: 'KeyS' });
+    session.setRowSize(NARROW);
+    session.handle({ type: 'down', code: 'KeyL' });
+    expect(session.state()).toMatchObject({ index: 1, errors: 0 });
+  });
+
+  it.each([
+    [WIDE, NARROW],
+    [NARROW, WIDE],
+  ])('from rows of %s to %s keeps the current neume in the first two rows, at every position to 60', (from, to) => {
+    for (let at = 0; at <= 60; at++) {
+      const session = fresh({ rowSize: from });
+      typeCorrect(session, at);
+      const drawn = session.state().targets;
+      session.setRowSize(to);
+      const state = session.state();
+      expect(state.index).toBe(at);
+      expectInView(state, to);
+      expect(state.targets.slice(0, drawn.length)).toEqual(drawn);
+      for (let n = 0; n < 2 * to; n++) {
+        typeCorrect(session, 1); // advances keep working from the new view
+        expectInView(session.state(), to);
+      }
+    }
+  });
+
+  it.each([false, true])('resizing back and forth never changes the order of the draw (noRepeats %s)', (noRepeats) => {
+    const session = fresh({ noRepeats });
+    for (const [n, rowSize] of [[10, NARROW], [13, WIDE], [30, NARROW], [21, WIDE]] as const) {
+      typeCorrect(session, n);
+      session.setRowSize(rowSize);
+    }
+    const { targets } = session.state();
+    expect(targets).toEqual(sampleTargets(seededRandom(4), drillPool('all'), targets.length, { noRepeats }));
+  });
+
+  it('on the results screen changes only the row size, and the next restart uses it', () => {
+    const c = clock();
+    const session = fresh({ now: c.now });
+    typeCorrect(session, 20);
+    endByTime(session, c);
+    const before = session.state();
+    expect(session.setRowSize(NARROW)).toBe(true);
+    expect(session.state()).toEqual({ ...before, rowSize: NARROW });
+    session.restart();
+    expect(session.state()).toMatchObject({ rowSize: NARROW, viewStart: 0, done: false });
+    expect(session.state().targets).toHaveLength(VIEW_MAX);
   });
 });
 
@@ -355,11 +756,6 @@ describe('a solo modifier attempt on release', () => {
 });
 
 describe('practice options', () => {
-  const press = (session: ReturnType<typeof createSession>, code: string) => {
-    session.handle({ type: 'down', code });
-    session.handle({ type: 'up', code });
-  };
-
   it('configure({ drillId: KeyR }) restarts with only R targets', () => {
     const session = createSession({ random: seededRandom(5), now: () => 0 });
     press(session, 'KeyH');
@@ -372,7 +768,7 @@ describe('practice options', () => {
   it('the default drill is all and the default draw is unchanged', () => {
     const a = createSession({ random: seededRandom(9), now: () => 0 }).state();
     expect(a.drillId).toBe('all');
-    expect(a.targets).toEqual(sampleTargets(seededRandom(9)));
+    expect(a.targets).toEqual(sampleTargets(seededRandom(9), drillPool('all'), VIEW_MAX));
   });
 
   it('showShortcuts makes hintVisible true from the start and after correct attempts', () => {
@@ -392,9 +788,10 @@ describe('practice options', () => {
   });
 
   it('hintVisible is false when done', () => {
-    const session = createSession({ random: () => 0, now: () => 0, showShortcuts: true, length: 2 });
+    const c = clock();
+    const session = createSession({ random: () => 0, now: c.now, showShortcuts: true });
     press(session, 'KeyJ');
-    press(session, 'KeyJ');
+    endByTime(session, c);
     expect(session.state()).toMatchObject({ done: true, hintVisible: false });
   });
 
@@ -416,8 +813,10 @@ describe('practice options', () => {
   });
 
   it('keys on the results screen do not change tallies', () => {
-    const session = createSession({ random: () => 0, now: () => 0, length: 1 });
+    const c = clock();
+    const session = createSession({ random: () => 0, now: c.now });
     press(session, 'KeyJ');
+    endByTime(session, c);
     const before = session.state().tallies;
     press(session, 'KeyH');
     press(session, 'KeyJ');
@@ -433,99 +832,95 @@ describe('practice options', () => {
 });
 
 describe('onComplete', () => {
-  const press = (session: ReturnType<typeof createSession>, code: string) => {
-    session.handle({ type: 'down', code });
-    session.handle({ type: 'up', code });
-  };
-
-  it('is called once with results and tallies at the completing attempt', () => {
+  it('is called once with results and tallies when the time runs out', () => {
     const runs: unknown[] = [];
     const c = clock();
-    const session = createSession({ random: () => 0, now: c.now, length: 2, onComplete: (r) => runs.push(r) });
+    const session = createSession({ random: () => 0, now: c.now, onComplete: (r) => runs.push(r) });
     c.set(0);
     press(session, 'KeyH');
     press(session, 'KeyJ');
-    expect(runs).toHaveLength(0);
-    c.set(60000);
+    c.set(15_000);
+    session.tick();
     press(session, 'KeyJ');
+    expect(runs).toHaveLength(0);
+    c.set(30_000);
+    session.tick();
     expect(runs).toEqual([
       {
         drillId: 'all',
-        length: 2,
+        duration: 30,
         practice: false,
-        results: { totalSeconds: 60, neumesPerMinute: 2, accuracyPercent: 66.7 },
+        results: { totalSeconds: 30, neumesPerMinute: 4, accuracyPercent: 66.7 },
         tallies: { ison: { attempts: 3, errors: 1 } },
       },
     ]);
   });
 
   it('reports practice when shortcuts are on', () => {
-    const runs: { practice: boolean }[] = [];
-    const session = createSession({ random: () => 0, now: () => 0, length: 1, showShortcuts: true, onComplete: (r) => runs.push(r) });
-    press(session, 'KeyJ');
+    const { c, session, runs } = started(0, { showShortcuts: true });
+    endByTime(session, c);
     expect(runs[0].practice).toBe(true);
   });
 
   it('is not called on restart', () => {
-    let calls = 0;
-    const session = createSession({ random: () => 0, now: () => 0, length: 1, onComplete: () => calls++ });
+    const { session, runs } = started();
     session.restart();
+    press(session, 'KeyJ');
     session.configure({ showShortcuts: true });
-    expect(calls).toBe(0);
+    expect(runs).toHaveLength(0);
   });
 
   it('is not called again by keys on the results screen', () => {
-    let calls = 0;
-    const session = createSession({ random: () => 0, now: () => 0, length: 1, onComplete: () => calls++ });
-    press(session, 'KeyJ');
+    const { c, session, runs } = started();
+    endByTime(session, c);
     press(session, 'KeyJ');
     press(session, 'KeyH');
-    expect(calls).toBe(1);
+    session.restart();
+    expect(runs).toHaveLength(1);
   });
 });
 
-describe('selectable test length', () => {
-  const press = (session: ReturnType<typeof createSession>, code: string) => {
-    session.handle({ type: 'down', code });
-    session.handle({ type: 'up', code });
-  };
-
-  it('offers 10, 20 and 50, with 20 as the default', () => {
-    expect(LENGTH_OPTIONS).toEqual([10, 20, 50]);
-    expect(TEST_LENGTH).toBe(20);
-    expect(createSession({ random: () => 0, now: () => 0 }).state().length).toBe(20);
+describe('selectable duration', () => {
+  it('offers 15, 30, 60 and 120 s, with 30 as the default', () => {
+    expect(DURATION_OPTIONS).toEqual([15, 30, 60, 120]);
+    expect(DEFAULT_DURATION).toBe(30);
+    expect(createSession({ random: () => 0, now: () => 0 }).state().duration).toBe(30);
   });
 
-  it('configure({ length: 10 }) restarts with 10 targets and finishes after 10', () => {
-    const session = createSession({ random: () => 0, now: () => 0 });
+  it('configure({ duration: 60 }) restarts, and the run ends after 60 s', () => {
+    const { c, session } = started();
+    session.configure({ duration: 60 });
+    expect(session.state()).toMatchObject({ duration: 60, index: 0, attempts: 0, remainingSeconds: null });
+    c.set(5000);
     press(session, 'KeyJ');
-    session.configure({ length: 10 });
-    expect(session.state()).toMatchObject({ length: 10, index: 0, attempts: 0 });
-    expect(session.state().targets).toHaveLength(10);
-    for (let i = 0; i < 10; i++) press(session, 'KeyJ');
-    expect(session.state().done).toBe(true);
+    c.set(5000 + 59_999);
+    session.tick();
+    expect(session.state().done).toBe(false);
+    c.set(5000 + 60_000);
+    session.tick();
+    expect(session.state()).toMatchObject({ done: true, endedAt: 65_000 });
   });
 
-  it('configure({ length: 50 }) draws 50 targets and keeps the drill', () => {
+  it('configure({ duration: 120 }) draws a full view and keeps the drill', () => {
     const session = createSession({ random: seededRandom(3), now: () => 0, drillId: 'KeyR' });
-    session.configure({ length: 50 });
-    expect(session.state().targets).toHaveLength(50);
-    expect(session.state().drillId).toBe('KeyR');
+    session.configure({ duration: 120 });
+    expect(session.state().targets).toHaveLength(VIEW_MAX);
+    expect(session.state()).toMatchObject({ drillId: 'KeyR', duration: 120 });
   });
 
-  it('configure throws on length 30 and changes nothing', () => {
-    const session = createSession({ random: () => 0, now: () => 0 });
-    expect(() => session.configure({ length: 30 })).toThrow(/length/);
-    expect(session.state().length).toBe(20);
-    expect(session.state().targets).toHaveLength(20);
+  it('configure throws on 20 s and changes nothing', () => {
+    const session = createSession({ random: seededRandom(3), now: () => 0 });
+    const before = session.state();
+    expect(() => session.configure({ duration: 20, drillId: 'KeyR', showShortcuts: true })).toThrow(/duration/);
+    expect(session.state()).toEqual(before);
   });
 
-  it('onComplete reports the chosen length', () => {
-    const runs: { length: number }[] = [];
-    const session = createSession({ random: () => 0, now: () => 0, onComplete: (r) => runs.push(r) });
-    session.configure({ length: 10 });
-    for (let i = 0; i < 10; i++) press(session, 'KeyJ');
-    expect(runs.map((r) => r.length)).toEqual([10]);
+  it('onComplete reports the chosen duration', () => {
+    const { c, session, runs } = started();
+    session.configure({ duration: 15 });
+    press(session, 'KeyJ');
+    endByTime(session, c);
+    expect(runs.map((r) => r.duration)).toEqual([15]);
   });
 });
 
@@ -534,7 +929,6 @@ describe('sampleTargets with noRepeats', () => {
   const GOLDEN_ALL_SEED_1 = ["petastiApostrofos", "ison", "runningElafron", "oligonElafronApostrofos", "oligonElafron", "petastiIson", "chamili", "oligonIsonKentimata", "apostrofos", "leimma4", "isonApostrofos", "isonApostrofos", "oligon", "apostrofos", "oligonYpsiliRight", "oligon", "isonApostrofos", "ison", "apostrofos", "oligonIsonKentimata"];
   const GOLDEN_D_SEED_42 = ["yporroi", "yporroi", "oligonYporroi", "petastiYporroi", "yporroi", "yporroi", "yporroi", "yporroi", "oligonYporroi", "yporroi", "yporroi", "oligonYporroi", "petastiYporroi", "yporroi", "yporroi", "yporroi", "petastiYporroi", "yporroi", "yporroi", "yporroi", "oligonYporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "petastiYporroi", "yporroi", "yporroi", "yporroi", "oligonYporroi", "yporroi", "petastiYporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "yporroi", "petastiYporroi", "oligonYporroi", "yporroi", "yporroi", "yporroi", "yporroi"];
   const ids = (t: readonly { id: string }[]) => t.map((e) => e.id);
-  const adjacentRepeats = (t: readonly { id: string }[]) => t.some((e, i) => i > 0 && e.id === t[i - 1].id);
   const quantity = keymap.filter((e) => e.table === 'quantity');
 
   it('the D golden draw has an adjacent pair, so the on-tests below mean something', () => {
@@ -672,6 +1066,16 @@ describe('createSampler', () => {
     expect(() => sampler.next()).toThrow('sampleTargets: noRepeats needs at least 2 drawable entries');
   });
 
+  it('on, with a 1-entry pool: an impossible take() throws before drawing anything', () => {
+    let calls = 0;
+    const sampler = createSampler(() => (calls++, 0), [keymap[0]], { noRepeats: true });
+    expect(() => sampler.take(2)).toThrow('noRepeats needs at least 2');
+    expect(calls).toBe(0);
+    expect(sampler.take(1)).toEqual([keymap[0]]);
+    expect(() => sampler.take(1)).toThrow('noRepeats needs at least 2');
+    expect(calls).toBe(1);
+  });
+
   it('take() returns nothing for 0 and throws on a negative or non-integer count', () => {
     const sampler = createSampler(() => 0, pool);
     expect(sampler.take(0)).toEqual([]);
@@ -681,12 +1085,15 @@ describe('createSampler', () => {
 });
 
 describe('a session with noRepeats', () => {
-  const adjacent = (t: readonly { id: string }[]) => t.some((e, i) => i > 0 && e.id === t[i - 1].id);
+  const dRun = (over: Partial<SessionOptions> = {}) =>
+    createSession({ random: seededRandom(42), now: () => 0, drillId: 'KeyD', ...over });
 
   it('draws targets with no adjacent repeats, and state().noRepeats is true', () => {
-    const session = createSession({ random: seededRandom(42), now: () => 0, drillId: 'KeyD', length: 50, noRepeats: true });
+    const session = dRun({ noRepeats: true });
+    typeCorrect(session, 50);
     expect(session.state().noRepeats).toBe(true);
-    expect(adjacent(session.state().targets)).toBe(false);
+    expect(session.state().targets.length).toBeGreaterThan(50);
+    expect(adjacentRepeats(session.state().targets)).toBe(false);
   });
 
   it('is off by default', () => {
@@ -694,21 +1101,23 @@ describe('a session with noRepeats', () => {
   });
 
   it('configure({ noRepeats: true }) restarts with no adjacent repeats', () => {
-    const session = createSession({ random: seededRandom(42), now: () => 0, drillId: 'KeyD', length: 50 });
+    const session = dRun();
     session.handle({ type: 'down', code: 'KeyH' });
+    session.handle({ type: 'up', code: 'KeyH' });
     session.configure({ noRepeats: true });
     expect(session.state()).toMatchObject({ noRepeats: true, attempts: 0, index: 0 });
-    expect(adjacent(session.state().targets)).toBe(false);
+    typeCorrect(session, 50);
+    expect(adjacentRepeats(session.state().targets)).toBe(false);
   });
 
   it('configure({ noRepeats: false }) goes back to the plain draw path', () => {
-    const session = createSession({ random: seededRandom(5), now: () => 0, drillId: 'KeyD', length: 50, noRepeats: true });
-    session.configure({ noRepeats: false }); // draws the next 50 values from the same stream, plainly
+    const session = createSession({ random: seededRandom(5), now: () => 0, drillId: 'KeyD', noRepeats: true });
+    session.configure({ noRepeats: false }); // draws the next VIEW_MAX values from the same stream, plainly
     expect(session.state().noRepeats).toBe(false);
     const replay = seededRandom(5);
-    for (let i = 0; i < 50; i++) replay(); // skip the first (noRepeats) draw
+    for (let i = 0; i < VIEW_MAX; i++) replay(); // skip the first (noRepeats) draw
     expect(session.state().targets.map((e) => e.id)).toEqual(
-      sampleTargets(replay, drillPool('KeyD'), 50).map((e) => e.id),
+      sampleTargets(replay, drillPool('KeyD'), VIEW_MAX).map((e) => e.id),
     );
   });
 });

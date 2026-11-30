@@ -15,7 +15,7 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface ProgressSnapshot {
   progress: Progress;
-  /** The last recorded run: whether it set a best, and for which `drill:length` key. */
+  /** The last recorded run: whether it set a best, and for which `bestKey` (drill and duration). */
   lastRun: { newBest: boolean; key: string } | null;
 }
 
@@ -46,6 +46,8 @@ export function createProgressStore(storage: StorageLike | null, now: () => stri
   const persist = () => {
     if (storage && writable) safely(() => storage.setItem(STORAGE_KEY, serializeProgress(snapshot.progress)), undefined);
   };
+  // Outdated data (the count-based bests) is deleted from storage now, not at the next save.
+  if (loaded.rewrite) persist();
   const publish = (next: ProgressSnapshot) => {
     snapshot = next;
     persist();
@@ -60,7 +62,7 @@ export function createProgressStore(storage: StorageLike | null, now: () => stri
     getSnapshot: () => snapshot,
     record(run: Omit<RunSummary, 'date'>) {
       const { progress, newBest } = recordRun(snapshot.progress, { ...run, date: now() });
-      publish({ progress, lastRun: { newBest, key: bestKey(run.drillId, run.length) } });
+      publish({ progress, lastRun: { newBest, key: bestKey(run.drillId, run.duration) } });
     },
     saveSettings(settings: Partial<Settings>) {
       publish({ ...snapshot, progress: withSettings(snapshot.progress, settings) });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createGameStore } from './store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createGameStore, NARROW_QUERY, TICK_MS } from './store';
 
 function keyEvent(type: 'keydown' | 'keyup', code: string, extra: object = {}) {
   let prevented = false;
@@ -185,12 +185,201 @@ describe('game store', () => {
 
   it('configure({ noRepeats: true }) calls onConfigure with noRepeats and the other settings, and publishes once', () => {
     const seen: unknown[] = [];
-    const store = createGameStore({ random: () => 0, now: () => 0, drillId: 'KeyR', length: 10, onConfigure: (s) => seen.push(s) });
+    const store = createGameStore({ random: () => 0, now: () => 0, drillId: 'KeyR', duration: 15, onConfigure: (s) => seen.push(s) });
     let calls = 0;
     store.subscribe(() => calls++);
     store.configure({ noRepeats: true });
     expect(calls).toBe(1);
-    expect(seen).toEqual([{ drillId: 'KeyR', showShortcuts: false, length: 10, noRepeats: true }]);
+    expect(seen).toEqual([{ drillId: 'KeyR', showShortcuts: false, duration: 15, noRepeats: true }]);
     expect(store.getSnapshot().state.noRepeats).toBe(true);
+  });
+});
+
+describe('game store ticker', () => {
+  beforeEach(() => {
+    vi.useFakeTimers(); // fakes Date too: the clock below moves with the timers
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const FULL = 15_000;
+  /** An attached store on J targets with a 15 s run, and a count of publishes. */
+  function timed() {
+    const store = createGameStore({ random: () => 0, now: () => Date.now(), duration: 15 });
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    const detach = store.attach(win, doc);
+    const published = vi.fn();
+    store.subscribe(published);
+    const key = (code: string) => {
+      win.dispatchEvent(keyEvent('keydown', code).ev);
+      win.dispatchEvent(keyEvent('keyup', code).ev);
+    };
+    const show = () => doc.dispatchEvent(new Event('visibilitychange'));
+    const state = () => store.getSnapshot().state;
+    return { store, key, show, state, published, detach };
+  }
+
+  it('runs no timer before the first attempt, and a modifier does not start one', () => {
+    const { key } = timed();
+    expect(vi.getTimerCount()).toBe(0);
+    key('KeyS');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('starts exactly one interval at the first attempt', () => {
+    const { key } = timed();
+    key('KeyJ');
+    key('KeyJ');
+    key('KeyH');
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('publishes once a second, not at every tick', () => {
+    const { key, state, published } = timed();
+    key('KeyJ');
+    published.mockClear();
+    vi.advanceTimersByTime(3000 + TICK_MS);
+    expect(published).toHaveBeenCalledTimes(3);
+    expect(state().remainingSeconds).toBe(12);
+  });
+
+  it('publishes the end at the deadline and stops the interval', () => {
+    const { key, state, published } = timed();
+    key('KeyJ');
+    vi.advanceTimersByTime(FULL - TICK_MS);
+    expect(state().done).toBe(false);
+    published.mockClear();
+    vi.advanceTimersByTime(TICK_MS);
+    expect(state().done).toBe(true);
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('starts one interval again for the run after the results', () => {
+    const { store, key } = timed();
+    key('KeyJ');
+    vi.advanceTimersByTime(FULL);
+    store.restart();
+    key('KeyJ');
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('restart() during a run clears the interval', () => {
+    const { store, key } = timed();
+    key('KeyJ');
+    store.restart();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('configure() during a run clears the interval', () => {
+    const { store, key } = timed();
+    key('KeyJ');
+    store.configure({ showShortcuts: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('detach() clears the interval and the visibility listener', () => {
+    const { key, show, state, published, detach } = timed();
+    key('KeyJ');
+    detach();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.setSystemTime(Date.now() + FULL);
+    published.mockClear();
+    show();
+    expect(published).not.toHaveBeenCalled();
+    expect(state().done).toBe(false);
+  });
+
+  it('a visibilitychange to visible after the deadline ends the run without any interval tick', () => {
+    const { key, show, state, published } = timed();
+    key('KeyJ');
+    vi.clearAllTimers(); // a throttled background tab: the interval does not fire
+    vi.setSystemTime(Date.now() + FULL + 1000);
+    published.mockClear();
+    show();
+    expect(state().done).toBe(true);
+    expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it('a late keydown ends the run, publishes, and is not counted', () => {
+    const { key, state, published } = timed();
+    key('KeyJ');
+    vi.clearAllTimers();
+    vi.setSystemTime(Date.now() + FULL + 1000);
+    published.mockClear();
+    key('KeyH');
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(state()).toMatchObject({ done: true, attempts: 1, errors: 0 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('game store row size', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const fakeMedia = (matches: boolean) => {
+    const media = Object.assign(new EventTarget(), { matches });
+    const change = (next: boolean) => {
+      media.matches = next;
+      media.dispatchEvent(new Event('change'));
+    };
+    return { media, change };
+  };
+  const attached = (matches?: boolean) => {
+    const store = createGameStore({ random: () => 0, now: () => 0 });
+    const published = vi.fn();
+    store.subscribe(published);
+    const win = new EventTarget();
+    const fake = matches === undefined ? undefined : fakeMedia(matches);
+    const detach = store.attach(win, win, fake?.media);
+    const rowSize = () => store.getSnapshot().state.rowSize;
+    return { store, win, published, detach, rowSize, change: (next: boolean) => fake!.change(next) };
+  };
+
+  it('treats 36rem and below as narrow', () => {
+    expect(NARROW_QUERY).toBe('(max-width: 36rem)');
+  });
+
+  it('uses rows of 4 on a narrow screen, and publishes that before any key', () => {
+    const { rowSize, published } = attached(true);
+    expect(rowSize()).toBe(4);
+    expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps rows of 8 on a wide screen, with nothing to publish', () => {
+    const { rowSize, published } = attached(false);
+    expect(rowSize()).toBe(8);
+    expect(published).not.toHaveBeenCalled();
+  });
+
+  it('keeps rows of 8 when no media query is given', () => {
+    expect(attached().rowSize()).toBe(8);
+  });
+
+  it('follows a change of width during a run, publishing once, and the run carries on', () => {
+    vi.useFakeTimers();
+    const { store, win, published, rowSize, change } = attached(true);
+    win.dispatchEvent(keyEvent('keydown', 'KeyJ').ev);
+    published.mockClear();
+    change(false);
+    expect(rowSize()).toBe(8);
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().state).toMatchObject({ attempts: 1, index: 1, running: true });
+    expect(vi.getTimerCount()).toBe(1);
+    change(true);
+    expect(rowSize()).toBe(4);
+    expect(published).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops following the width after detach', () => {
+    const { published, rowSize, change, detach } = attached(false);
+    detach();
+    change(true);
+    expect(rowSize()).toBe(8);
+    expect(published).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PROGRESS_VERSION, STORAGE_KEY, bestKey, type RunSummary } from '../core/progress';
 import { createProgressStore } from './progressStore';
 
@@ -14,7 +14,7 @@ const fakeStorage = (initial: Record<string, string> = {}) => {
 
 const run = (over: Partial<Omit<RunSummary, 'date'>> = {}): Omit<RunSummary, 'date'> => ({
   drillId: 'all',
-  length: 20,
+  duration: 30,
   practice: false,
   results: { totalSeconds: 40, neumesPerMinute: 30, accuracyPercent: 80 },
   tallies: { ison: { attempts: 3, errors: 1 } },
@@ -40,8 +40,8 @@ describe('progress store', () => {
     expect(calls).toBe(1);
     const saved = JSON.parse(storage.map.get(STORAGE_KEY)!);
     expect(saved.version).toBe(PROGRESS_VERSION);
-    expect(saved.bests[bestKey('all', 20)].date).toBe(now());
-    expect(store.getSnapshot().lastRun).toEqual({ newBest: true, key: bestKey('all', 20) });
+    expect(saved.bests[bestKey('all', 30)].date).toBe(now());
+    expect(store.getSnapshot().lastRun).toEqual({ newBest: true, key: 'all:30s' });
   });
 
   it('saveSettings persists the settings', () => {
@@ -91,23 +91,23 @@ describe('progress store', () => {
     expect(storage.map.get(`${STORAGE_KEY}.corrupt`)).toBe('{oops');
   });
 
-  it('saveSettings merges, so a drill change keeps the saved length', () => {
+  it('saveSettings merges, so a drill change keeps the saved duration', () => {
     const storage = fakeStorage();
     const store = createProgressStore(storage, now);
-    store.saveSettings({ length: 50 });
+    store.saveSettings({ duration: 60 });
     store.saveSettings({ drillId: 'KeyR', showShortcuts: true });
     const reloaded = createProgressStore(storage, now);
-    expect(reloaded.getSnapshot().progress.settings).toEqual({ drillId: 'KeyR', showShortcuts: true, length: 50 });
+    expect(reloaded.getSnapshot().progress.settings).toEqual({ drillId: 'KeyR', showShortcuts: true, duration: 60 });
   });
 
   it('saveSettings({ noRepeats }) merges and survives a reload', () => {
     const storage = fakeStorage();
     const store = createProgressStore(storage, now);
-    store.saveSettings({ drillId: 'KeyR', showShortcuts: false, length: 10 });
+    store.saveSettings({ drillId: 'KeyR', showShortcuts: false, duration: 15 });
     store.saveSettings({ noRepeats: true });
     const reloaded = createProgressStore(storage, now);
     expect(reloaded.getSnapshot().progress.settings).toEqual({
-      drillId: 'KeyR', showShortcuts: false, length: 10, noRepeats: true,
+      drillId: 'KeyR', showShortcuts: false, duration: 15, noRepeats: true,
     });
   });
 
@@ -132,5 +132,70 @@ describe('progress store', () => {
     expect(storage.map.has(STORAGE_KEY)).toBe(false);
     expect(store.getSnapshot().progress.neumes).toEqual({});
     expect(store.getSnapshot().lastRun).toBeNull();
+  });
+});
+
+describe('progress store on data from the count-based version', () => {
+  const best = { neumesPerMinute: 10, accuracyPercent: 90, totalSeconds: 30, date: 'd' };
+  const old = {
+    version: PROGRESS_VERSION,
+    settings: { drillId: 'KeyR', showShortcuts: true },
+    bests: { 'all:20': best, 'all:30s': best },
+    neumes: { ison: { attempts: 3, errors: 1 } },
+  };
+  const cleaned = { ...old, bests: { 'all:30s': best } };
+  const spied = (initial: Record<string, string>) => {
+    const storage = fakeStorage(initial);
+    return { ...storage, setItem: vi.fn(storage.setItem) };
+  };
+
+  it('deletes the old bests from storage at load, keeping the rest, before anything is recorded or saved', () => {
+    const storage = spied({ [STORAGE_KEY]: JSON.stringify(old) });
+    createProgressStore(storage, now);
+    expect(JSON.parse(storage.map.get(STORAGE_KEY)!)).toEqual(cleaned);
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(storage.map.has(`${STORAGE_KEY}.corrupt`)).toBe(false);
+  });
+
+  it('writes nothing on the next load', () => {
+    const storage = spied({ [STORAGE_KEY]: JSON.stringify(old) });
+    createProgressStore(storage, now);
+    storage.setItem.mockClear();
+    createProgressStore(storage, now);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing at load when there is nothing to delete', () => {
+    const storage = spied({ [STORAGE_KEY]: JSON.stringify(cleaned) });
+    createProgressStore(storage, now);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('never writes over a future version at load, even one holding old keys', () => {
+    const text = JSON.stringify({ ...old, version: PROGRESS_VERSION + 1 });
+    const storage = spied({ [STORAGE_KEY]: text });
+    createProgressStore(storage, now);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(storage.map.get(STORAGE_KEY)).toBe(text);
+  });
+
+  it('does not throw when the write at load fails, and still shows the cleaned progress', () => {
+    const storage = {
+      ...fakeStorage({ [STORAGE_KEY]: JSON.stringify(old) }),
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    const store = createProgressStore(storage, now);
+    expect(store.getSnapshot().progress).toEqual(cleaned);
+    expect(storage.map.get(STORAGE_KEY)).toBe(JSON.stringify(old)); // nothing is lost
+  });
+
+  it('copies corrupt text aside and leaves the main key alone at load', () => {
+    const text = JSON.stringify({ ...old, neumes: { ison: 'broken' } });
+    const storage = spied({ [STORAGE_KEY]: text });
+    createProgressStore(storage, now);
+    expect(storage.setItem.mock.calls).toEqual([[`${STORAGE_KEY}.corrupt`, text]]);
+    expect(storage.map.get(STORAGE_KEY)).toBe(text);
   });
 });

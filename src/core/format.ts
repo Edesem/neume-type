@@ -6,7 +6,7 @@ export interface FormattedResults {
   accuracy: string;
 }
 
-/** Fixed-decimal strings for display: 2 for time, 1 for rate and accuracy. */
+/** Fixed-decimal strings for display: 2 for time, 1 for rate and accuracy. No rate shows as a dash. */
 export function formatResults(results: Results): FormattedResults {
   return {
     time: results.totalSeconds.toFixed(2),

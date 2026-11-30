@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { keymap } from '../data/keymap';
 import { drills } from '../core/drills';
-import { LENGTH_OPTIONS } from '../core/session';
+import { DURATION_OPTIONS, VISIBLE_ROWS, type SessionState } from '../core/session';
 import { formatResults, type FormattedResults } from '../core/format';
 import { hardest, type Tallies } from '../core/stats';
 import { bestKey, hasPlayed, weakest } from '../core/progress';
@@ -30,7 +30,7 @@ export function App(props: AppProps) {
 function Game({ store, progress, debug = false }: AppProps) {
   const { state } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const saved = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
-  const key = bestKey(state.drillId, state.targets.length);
+  const key = bestKey(state.drillId, state.duration);
   const best = saved.progress.bests[key];
   const weakNeumes = weakest(saved.progress.neumes, 5, 3, knownIds);
   const restart = (e: { currentTarget: HTMLElement }) => {
@@ -63,15 +63,15 @@ function Game({ store, progress, debug = false }: AppProps) {
             </button>
           ))}
         </SettingGroup>
-        <SettingGroup label="length">
-          {LENGTH_OPTIONS.map((n) => (
+        <SettingGroup label="time">
+          {DURATION_OPTIONS.map((n) => (
             <button
               key={n}
               type="button"
-              data-testid={`length-${n}`}
-              aria-pressed={state.length === n}
+              data-testid={`time-${n}`}
+              aria-pressed={state.duration === n}
               onClick={(e) => {
-                store.configure({ length: n });
+                store.configure({ duration: n });
                 blurAfter(e);
               }}
             >
@@ -132,23 +132,7 @@ function Game({ store, progress, debug = false }: AppProps) {
               </p>
             )}
           </div>
-          <div className="neume-row" data-testid="row">
-            {state.targets.map((entry, i) => {
-              const status = i < state.index ? 'done' : i === state.index ? 'current' : 'todo';
-              return (
-                <span
-                  key={i}
-                  className="neume"
-                  data-index={i}
-                  data-state={status}
-                  data-neume-id={status === 'current' ? entry.id : undefined}
-                  data-error={status === 'current' && state.lastAttemptWrong ? 'true' : undefined}
-                >
-                  {glyph(entry.codePoints)}
-                </span>
-              );
-            })}
-          </div>
+          <NeumeBox state={state} />
         </>
       )}
       <button
@@ -190,6 +174,48 @@ function Game({ store, progress, debug = false }: AppProps) {
   );
 }
 
+/** The countdown above the visible rows of neumes. */
+function NeumeBox({ state }: { state: SessionState }) {
+  const { targets, index, viewStart, rowSize, remainingSeconds, lastAttemptWrong } = state;
+  return (
+    <div className="neume-box" data-testid="neume-box">
+      {/* The slot keeps its height while empty, so nothing moves when the countdown appears. */}
+      <div className="countdown-slot">
+        {remainingSeconds !== null && (
+          <span className="countdown" data-testid="countdown">
+            {remainingSeconds}
+          </span>
+        )}
+      </div>
+      <div className="neume-grid" data-testid="neume-grid" data-row-size={rowSize} data-drill={state.drillId}>
+        {Array.from({ length: VISIBLE_ROWS }, (_, row) => {
+          const first = viewStart + row * rowSize;
+          return (
+            <div key={row} className="neume-line" data-testid="neume-line">
+              {targets.slice(first, first + rowSize).map((entry, n) => {
+                const i = first + n;
+                const status = i < index ? 'done' : i === index ? 'current' : 'todo';
+                return (
+                  <span
+                    key={i}
+                    className="neume"
+                    data-index={i}
+                    data-state={status}
+                    data-neume-id={status === 'current' ? entry.id : undefined}
+                    data-error={status === 'current' && lastAttemptWrong ? 'true' : undefined}
+                  >
+                    {glyph(entry.codePoints)}
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function SettingGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="setting-group" role="group" aria-label={label}>
@@ -227,7 +253,7 @@ function ResultsView({
       </p>
       {bestRate !== null && (
         <p>
-          Best (this drill and length): <span data-testid="best-rate">{bestRate}</span> per minute
+          Best (this drill and time): <span data-testid="best-rate">{bestRate}</span> per minute
           {newBest && <strong data-testid="new-best"> New best</strong>}
         </p>
       )}

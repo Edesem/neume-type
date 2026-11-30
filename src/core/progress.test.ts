@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bestKey,
+  dropCountBests,
   emptyProgress,
   hasPlayed,
   parseProgress,
@@ -15,7 +16,7 @@ import {
 
 const run = (over: Partial<RunSummary> = {}): RunSummary => ({
   drillId: 'all',
-  length: 20,
+  duration: 30,
   practice: false,
   results: { totalSeconds: 40, neumesPerMinute: 30, accuracyPercent: 80 },
   tallies: { ison: { attempts: 3, errors: 1 } },
@@ -25,11 +26,11 @@ const run = (over: Partial<RunSummary> = {}): RunSummary => ({
 
 describe('parseProgress', () => {
   it('null gives empty progress, writable', () => {
-    expect(parseProgress(null)).toEqual({ progress: emptyProgress(), writable: true, corrupt: false });
+    expect(parseProgress(null)).toEqual({ progress: emptyProgress(), writable: true, corrupt: false, rewrite: false });
   });
 
   it('invalid JSON gives empty, writable, corrupt', () => {
-    expect(parseProgress('{')).toEqual({ progress: emptyProgress(), writable: true, corrupt: true });
+    expect(parseProgress('{')).toEqual({ progress: emptyProgress(), writable: true, corrupt: true, rewrite: false });
   });
 
   it('a wrong shape gives empty, writable, corrupt', () => {
@@ -43,19 +44,19 @@ describe('parseProgress', () => {
 
   it('a future version gives empty, not writable, not corrupt', () => {
     const text = JSON.stringify({ version: PROGRESS_VERSION + 1, anything: true });
-    expect(parseProgress(text)).toEqual({ progress: emptyProgress(), writable: false, corrupt: false });
+    expect(parseProgress(text)).toEqual({ progress: emptyProgress(), writable: false, corrupt: false, rewrite: false });
   });
 
   it('keeps unknown neume and drill ids', () => {
     const p: Progress = {
       ...emptyProgress(),
       neumes: { futureNeume: { attempts: 5, errors: 2 } },
-      bests: { 'futureDrill:20': { neumesPerMinute: 10, accuracyPercent: 90, totalSeconds: 5, date: 'd' } },
+      bests: { 'futureDrill:45s': { neumesPerMinute: 10, accuracyPercent: 90, totalSeconds: 5, date: 'd' } },
     };
     expect(parseProgress(serializeProgress(p)).progress).toEqual(p);
   });
 
-  it('a missing optional length is fine', () => {
+  it('a missing optional duration is fine', () => {
     const text = JSON.stringify({
       version: 1,
       settings: { drillId: 'KeyR', showShortcuts: true },
@@ -73,26 +74,100 @@ describe('parseProgress', () => {
   });
 });
 
-describe('settings.length', () => {
-  const withLength = (length: unknown) =>
-    JSON.stringify({ version: 1, settings: { drillId: 'all', showShortcuts: false, length }, bests: {}, neumes: {} });
+describe('settings.duration', () => {
+  const withSetting = (setting: object) =>
+    JSON.stringify({ version: 1, settings: { drillId: 'all', showShortcuts: false, ...setting }, bests: {}, neumes: {} });
 
-  it('round-trips', () => {
-    const p = { ...emptyProgress(), settings: { drillId: 'KeyR', showShortcuts: true, length: 50 } };
+  it.each([15, 30, 60, 120])('round-trips %s', (duration) => {
+    const p = { ...emptyProgress(), settings: { drillId: 'KeyR', showShortcuts: true, duration } };
     expect(parseProgress(serializeProgress(p)).progress.settings).toEqual(p.settings);
   });
 
-  it('an invalid or unknown stored length is dropped (the default applies) and is not corruption', () => {
-    for (const bad of [0, -5, 2.5, 30, 'ten', null]) {
-      const r = parseProgress(withLength(bad));
+  it('an invalid stored duration is dropped (the default applies) and is not corruption', () => {
+    for (const bad of [0, -5, 2.5, 20, '30', null]) {
+      const r = parseProgress(withSetting({ duration: bad }));
       expect(r.corrupt, String(bad)).toBe(false);
-      expect(r.progress.settings.length).toBeUndefined();
+      expect(r.progress.settings).toEqual({ drillId: 'all', showShortcuts: false });
     }
   });
 
-  it('withSettings merges: a patch without length keeps the stored length', () => {
-    const p = { ...emptyProgress(), settings: { drillId: 'all', showShortcuts: false, length: 10 } };
-    expect(withSettings(p, { drillId: 'KeyR' }).settings).toEqual({ drillId: 'KeyR', showShortcuts: false, length: 10 });
+  it('a stored length is dropped, whatever its value, and is not corruption or turned into a duration', () => {
+    for (const length of [10, 20, 50, 30, 'ten', null]) {
+      const r = parseProgress(withSetting({ length }));
+      expect(r.corrupt, String(length)).toBe(false);
+      expect(r.progress.settings).toEqual({ drillId: 'all', showShortcuts: false });
+    }
+  });
+
+  it('withSettings merges: a patch without duration keeps the stored duration', () => {
+    const p = { ...emptyProgress(), settings: { drillId: 'all', showShortcuts: false, duration: 15 } };
+    expect(withSettings(p, { drillId: 'KeyR' }).settings).toEqual({ drillId: 'KeyR', showShortcuts: false, duration: 15 });
+  });
+});
+
+const someBest = { neumesPerMinute: 10, accuracyPercent: 90, totalSeconds: 30, date: 'd' };
+/** Progress holding a best under each key, plus tallies and settings. */
+const withBests = (keys: string[]): Progress => ({
+  ...emptyProgress(),
+  settings: { drillId: 'KeyR', showShortcuts: true, duration: 60 },
+  bests: Object.fromEntries(keys.map((k) => [k, someBest])),
+  neumes: { ison: { attempts: 3, errors: 1 } },
+});
+const OLD_KEYS = ['all:10', 'all:20', 'KeyR:50', 'futureDrill:20'];
+const OTHER_KEYS = ['all:30s', 'futureDrill:45s', 'x:25', 'futureDrill:200s'];
+
+describe('dropCountBests', () => {
+  it('deletes every count-based best (<drill>:10, :20 or :50), for any drill id, and no other key', () => {
+    const r = dropCountBests(withBests([...OLD_KEYS, ...OTHER_KEYS]));
+    expect(Object.keys(r.progress.bests).sort()).toEqual([...OTHER_KEYS].sort());
+    expect(r.dropped).toBe(OLD_KEYS.length);
+  });
+
+  it('keeps the tallies and the settings', () => {
+    const p = withBests(OLD_KEYS);
+    expect(dropCountBests(p).progress).toEqual({ ...p, bests: {} });
+  });
+
+  it('does not mutate its input', () => {
+    const p = withBests([...OLD_KEYS, ...OTHER_KEYS]);
+    const copy = JSON.parse(JSON.stringify(p));
+    dropCountBests(p);
+    expect(p).toEqual(copy);
+  });
+
+  it('with nothing to delete returns an equal object and 0', () => {
+    const p = withBests(OTHER_KEYS);
+    expect(dropCountBests(p)).toEqual({ progress: p, dropped: 0 });
+    expect(dropCountBests(emptyProgress())).toEqual({ progress: emptyProgress(), dropped: 0 });
+  });
+});
+
+describe('parseProgress on data from the count-based version', () => {
+  it('deletes the old bests and asks for a rewrite, without calling the data corrupt', () => {
+    const r = parseProgress(serializeProgress(withBests(['all:20', 'all:30s'])));
+    expect(r).toEqual({ progress: withBests(['all:30s']), writable: true, corrupt: false, rewrite: true });
+  });
+
+  it('asks for a rewrite when only a stored length was dropped', () => {
+    const text = JSON.stringify({
+      version: 1, settings: { drillId: 'all', showShortcuts: false, length: 10 }, bests: {}, neumes: {},
+    });
+    expect(parseProgress(text)).toMatchObject({ rewrite: true, corrupt: false });
+  });
+
+  it('does not ask for a rewrite of its own output', () => {
+    const first = parseProgress(serializeProgress(withBests(['all:20', 'all:30s'])));
+    expect(parseProgress(serializeProgress(first.progress)).rewrite).toBe(false);
+  });
+
+  it('never asks for a rewrite of a future version, even one holding old keys', () => {
+    const text = JSON.stringify({ ...withBests(['all:20']), version: PROGRESS_VERSION + 1 });
+    expect(parseProgress(text)).toMatchObject({ writable: false, rewrite: false });
+  });
+
+  it('never asks for a rewrite of corrupt data, even with old keys in it', () => {
+    const text = JSON.stringify({ ...withBests(['all:20']), neumes: { ison: 'broken' } });
+    expect(parseProgress(text)).toMatchObject({ corrupt: true, rewrite: false });
   });
 });
 
@@ -100,7 +175,7 @@ describe('settings.noRepeats', () => {
   const withValue = (noRepeats: unknown) =>
     JSON.stringify({
       version: 1,
-      settings: { drillId: 'KeyR', showShortcuts: true, length: 10, noRepeats },
+      settings: { drillId: 'KeyR', showShortcuts: true, duration: 15, noRepeats },
       bests: {},
       neumes: {},
     });
@@ -119,7 +194,7 @@ describe('settings.noRepeats', () => {
       const r = parseProgress(withValue(bad));
       expect(r.corrupt, String(bad)).toBe(false);
       expect(r.progress.settings.noRepeats).toBeUndefined();
-      expect(r.progress.settings).toEqual({ drillId: 'KeyR', showShortcuts: true, length: 10 });
+      expect(r.progress.settings).toEqual({ drillId: 'KeyR', showShortcuts: true, duration: 15 });
     }
   });
 
@@ -127,10 +202,10 @@ describe('settings.noRepeats', () => {
     expect(parseProgress(withValue(false)).progress.settings.noRepeats).toBe(false);
   });
 
-  it('withSettings merges noRepeats and keeps length and drill', () => {
-    const p = { ...emptyProgress(), settings: { drillId: 'KeyR', showShortcuts: false, length: 50 } };
+  it('withSettings merges noRepeats and keeps duration and drill', () => {
+    const p = { ...emptyProgress(), settings: { drillId: 'KeyR', showShortcuts: false, duration: 60 } };
     expect(withSettings(p, { noRepeats: true }).settings).toEqual({
-      drillId: 'KeyR', showShortcuts: false, length: 50, noRepeats: true,
+      drillId: 'KeyR', showShortcuts: false, duration: 60, noRepeats: true,
     });
   });
 });
@@ -145,7 +220,7 @@ describe('recordRun', () => {
   it('the first non-practice run sets the best and newBest', () => {
     const r = recordRun(emptyProgress(), run());
     expect(r.newBest).toBe(true);
-    expect(r.progress.bests[bestKey('all', 20)]).toEqual({
+    expect(r.progress.bests[bestKey('all', 30)]).toEqual({
       neumesPerMinute: 30,
       accuracyPercent: 80,
       totalSeconds: 40,
@@ -157,14 +232,14 @@ describe('recordRun', () => {
     const a = recordRun(emptyProgress(), run()).progress;
     const b = recordRun(a, run({ results: { totalSeconds: 60, neumesPerMinute: 20, accuracyPercent: 100 } }));
     expect(b.newBest).toBe(false);
-    expect(b.progress.bests[bestKey('all', 20)].neumesPerMinute).toBe(30);
+    expect(b.progress.bests[bestKey('all', 30)].neumesPerMinute).toBe(30);
   });
 
   it('a tie on rate goes to the higher accuracy', () => {
     const a = recordRun(emptyProgress(), run()).progress;
     const better = recordRun(a, run({ results: { totalSeconds: 40, neumesPerMinute: 30, accuracyPercent: 95 } }));
     expect(better.newBest).toBe(true);
-    expect(better.progress.bests[bestKey('all', 20)].accuracyPercent).toBe(95);
+    expect(better.progress.bests[bestKey('all', 30)].accuracyPercent).toBe(95);
     const worse = recordRun(a, run({ results: { totalSeconds: 40, neumesPerMinute: 30, accuracyPercent: 70 } }));
     expect(worse.newBest).toBe(false);
   });
@@ -182,11 +257,15 @@ describe('recordRun', () => {
     expect(r.progress.bests).toEqual({});
   });
 
-  it('bests are per drill and length', () => {
+  it('keys a best by the drill and the duration in seconds', () => {
+    expect(bestKey('all', 30)).toBe('all:30s');
+  });
+
+  it('bests are per drill and duration', () => {
     let p = recordRun(emptyProgress(), run()).progress;
     p = recordRun(p, run({ drillId: 'KeyR' })).progress;
-    p = recordRun(p, run({ length: 10 })).progress;
-    expect(Object.keys(p.bests).sort()).toEqual(['KeyR:20', 'all:10', 'all:20']);
+    p = recordRun(p, run({ duration: 15 })).progress;
+    expect(Object.keys(p.bests).sort()).toEqual(['KeyR:30s', 'all:15s', 'all:30s']);
   });
 
   it('does not mutate its input', () => {

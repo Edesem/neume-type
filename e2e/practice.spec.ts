@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { seededRandom } from '../src/core/random';
-import { sampleTargets, TEST_LENGTH } from '../src/core/session';
-import { keymap } from '../src/data/keymap';
-import { advanceTo, counts, currentIndex, currentTarget, playRun, targetsFor, typeChord } from './helpers';
-
-/** Toggling an option restarts, so the page's next test is the second draw from the same seed. */
-const afterRestart = (seed: number) => sampleTargets(seededRandom(seed), keymap, 2 * TEST_LENGTH).slice(TEST_LENGTH);
+import { DEFAULT_ROW_SIZE, VISIBLE_ROWS } from '../src/core/session';
+import {
+  advanceTo, afterRestart, counts, currentIndex, currentTarget, endRun, frozenClock, playFor, targetsFor, typeChord,
+} from './helpers';
 
 test('show shortcuts: hint is visible before any key, with the current name and shortcut', async ({ page }) => {
   const seed = Array.from({ length: 5000 }, (_, i) => i + 1).find((s) => afterRestart(s)[0].id === 'oligonKentimaMiddle')!;
@@ -32,14 +29,17 @@ test('toggling shortcuts restarts the test', async ({ page }) => {
   expect(await currentIndex(page)).toBe(0);
 });
 
-test('R drill: every target in a full run uses R', async ({ page }) => {
+test('R drill: every target over three row advances uses R', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
   await page.getByTestId('drill-KeyR').click();
   await expect(page.getByTestId('drill-KeyR')).toHaveAttribute('aria-pressed', 'true');
-  await playRun(page, async () => {
+  const threeAdvances = 3 * (VISIBLE_ROWS - 1) * DEFAULT_ROW_SIZE;
+  await playFor(page, threeAdvances, async () => {
     expect((await currentTarget(page)).modifiers).toContain('KeyR');
   });
-  await expect(page.getByTestId('done')).toBeVisible();
+  expect((await currentTarget(page)).modifiers).toContain('KeyR');
+  await endRun(page);
 });
 
 test('the default drill is all and a default load matches targetsFor', async ({ page }) => {
@@ -49,20 +49,23 @@ test('the default drill is all and a default load matches targetsFor', async ({ 
 });
 
 test('results list the neume that had errors', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
   const second = targetsFor(1)[2];
   await advanceTo(page, 2);
   await page.keyboard.press('KeyH'); // H is never a target, so this is a wrong key
-  await playRun(page);
-  await expect(page.getByTestId('done')).toBeVisible();
+  await playFor(page, 5);
+  await endRun(page);
   const item = page.getByTestId('hardest').locator(`li[data-neume-id="${second.id}"]`);
   await expect(item).toContainText('1 error');
   await expect(item).not.toContainText('1 errors');
 });
 
 test('a clean run shows no errors', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
-  await playRun(page);
+  await playFor(page, 10);
+  await endRun(page);
   await expect(page.getByTestId('no-errors')).toBeVisible();
   await expect(page.getByTestId('hardest')).toHaveCount(0);
 });

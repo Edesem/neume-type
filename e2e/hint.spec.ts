@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { drillPool } from '../src/core/drills';
 import { shortcutText } from '../src/core/shortcut';
-import { advanceTo, contrastRatios, currentIndex, currentTarget, typeChord, findSeed } from './helpers';
+import { advanceTo, contrastRatios, currentIndex, currentTarget, typeChord, findSeed, frozenClock } from './helpers';
 
 const hint = (page: import('@playwright/test').Page) => page.getByTestId('hint');
 
@@ -62,21 +62,25 @@ for (const width of [1280, 600, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`/?seed=${findSeed((t) => t[0].id === longest.id)}`);
     await page.evaluate(() => document.fonts.ready);
-    const before = (await page.getByTestId('row').boundingBox())!;
+    const before = (await page.getByTestId('neume-grid').boundingBox())!;
     await page.keyboard.press('KeyH'); // H is never a target
     const hintBox = (await hint(page).boundingBox())!;
-    const after = (await page.getByTestId('row').boundingBox())!;
+    const after = (await page.getByTestId('neume-grid').boundingBox())!;
     expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(after.y);
     expect(after.y).toBe(before.y);
   });
 }
 
-test('late in a 50-neume test the hint stays on screen and clear of the current neume', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 600 });
-  await page.getByTestId('length-50').click();
-  await advanceTo(page, 40);
+test('after several row advances the hint stays on screen and clear of the current neume', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 300 }); // short, so the page has to be scrolled
+  await frozenClock(page);
+  await page.goto(`/?seed=${seed}`);
+  await advanceTo(page, 44); // two advances; the current neume is in the second row
+  const slotTop = await page.locator('.hint-slot').evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
   const current = page.locator('[data-state="current"]');
   await current.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  // Scrolled past where the hint sits in the page: only its sticky position can keep it on screen.
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(slotTop);
   await page.keyboard.press('KeyH');
   await expect(hint(page)).toBeInViewport({ ratio: 1 });
   const hintBox = (await hint(page).boundingBox())!;

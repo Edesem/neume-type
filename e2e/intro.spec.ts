@@ -1,5 +1,11 @@
-import { expect, test } from '@playwright/test';
-import { advanceTo, contrastRatios, playRun } from './helpers';
+import { expect, test, type Page } from '@playwright/test';
+import { advanceTo, contrastRatios, endRun, frozenClock, playFor } from './helpers';
+
+/** A whole run: some neumes, then the time runs out. */
+async function fullRun(page: Page) {
+  await playFor(page, 10);
+  await endRun(page);
+}
 
 test('a first visit explains how to type, above the neumes', async ({ page }) => {
   await page.goto('/?seed=1');
@@ -9,8 +15,8 @@ test('a first visit explains how to type, above the neumes', async ({ page }) =>
       'A wrong key shows the answer. You need a physical keyboard.',
   );
   const introBox = (await intro.boundingBox())!;
-  const rowBox = (await page.getByTestId('row').boundingBox())!;
-  expect(introBox.y + introBox.height).toBeLessThanOrEqual(rowBox.y);
+  const gridBox = (await page.getByTestId('neume-grid').boundingBox())!;
+  expect(introBox.y + introBox.height).toBeLessThanOrEqual(gridBox.y);
 });
 
 test('the example shortcut in the instruction never wraps apart', async ({ page }) => {
@@ -27,21 +33,23 @@ test('the instruction stays through an unfinished run and a reload', async ({ pa
 });
 
 test('the instruction is gone after a finished run, including after restart and reload', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByTestId('intro')).toHaveCount(0);
   await page.getByTestId('restart').click();
-  await expect(page.getByTestId('row')).toBeVisible();
+  await expect(page.getByTestId('neume-grid')).toBeVisible();
   await expect(page.getByTestId('intro')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByTestId('row')).toBeVisible();
+  await expect(page.getByTestId('neume-grid')).toBeVisible();
   await expect(page.getByTestId('intro')).toHaveCount(0);
 });
 
 test('resetting saved progress brings the instruction back', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
+  await frozenClock(page);
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page);
   await page.getByTestId('reset-progress').click();
   await expect(page.getByTestId('intro')).toBeVisible();
 });
@@ -86,8 +94,9 @@ test('the footer says the app is inspired by Monkeytype', async ({ page }) => {
 });
 
 test('the footer stays on the results screen', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
-  await playRun(page);
+  await fullRun(page);
   await expect(page.getByRole('contentinfo')).toBeVisible();
 });
 

@@ -1,25 +1,25 @@
 import { expect, test } from '@playwright/test';
 import type { KeymapEntry } from '../src/data/keymap';
-import { TEST_LENGTH } from '../src/core/session';
+import { VIEW_MAX } from '../src/core/session';
 import {
-  advanceTo, counts, currentIndex, currentTarget, findSeed, targetsFor, typeChord,
+  advanceTo, counts, currentIndex, currentTarget, endRun, findSeed, frozenClock, playFor, targetsFor,
 } from './helpers';
 
 test('criterion 5: a full run with one deliberate wrong chord has 20 correct of 21 attempts', async ({ page }) => {
+  await frozenClock(page);
   await page.goto('/?seed=1');
-  for (let i = 0; i < TEST_LENGTH; i++) {
-    const target = await currentTarget(page); // read from data-neume-id, looked up in the keymap
-    if (i === 7) {
-      await page.keyboard.press('KeyH'); // deliberate wrong chord
-      await expect(page.getByTestId('errors')).toHaveText('1');
-      expect(await currentIndex(page)).toBe(7);
-    }
-    await typeChord(page, target);
-  }
-  await expect(page.getByTestId('done')).toBeVisible();
+  // 20 neumes typed from data-neume-id, looked up in the keymap, then the time runs out.
+  await playFor(page, 20, async (i) => {
+    if (i !== 7) return;
+    await page.keyboard.press('KeyH'); // deliberate wrong chord
+    await expect(page.getByTestId('errors')).toHaveText('1');
+    expect(await currentIndex(page)).toBe(7);
+  });
+  await endRun(page);
   const { attempts, errors } = await counts(page);
-  // 20 correct of 21 total, i.e. 95.2%. The results view that shows the percentage is T8.
+  // 20 correct of 21 total, i.e. 95.2%.
   expect({ correct: attempts - errors, total: attempts }).toEqual({ correct: 20, total: 21 });
+  await expect(page.getByTestId('result-accuracy')).toHaveText('95.2%');
 });
 
 test.describe('criterion 6: S tapped then L versus S held then L', () => {
@@ -59,7 +59,7 @@ test.describe('criterion 6: S tapped then L versus S held then L', () => {
 
 test.describe('two Ison targets in a row', () => {
   const isIson = (e: KeymapEntry) => e.id === 'ison';
-  const seed = findSeed((t) => t.some((e, i) => isIson(e) && i < TEST_LENGTH - 1 && isIson(t[i + 1])));
+  const seed = findSeed((t) => t.some((e, i) => isIson(e) && i < VIEW_MAX - 1 && isIson(t[i + 1])));
   const at = targetsFor(seed).findIndex((e, i, t) => isIson(e) && isIson(t[i + 1]));
 
   test('C13: a held J auto-repeating does not answer the next J', async ({ page }) => {

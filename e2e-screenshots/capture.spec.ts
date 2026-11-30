@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { findSeed, typeChord, currentTarget, playRun } from '../e2e/helpers';
+import { findSeed, typeChord, currentTarget, endRun, frozenClock, playFor } from '../e2e/helpers';
 
 /** Load a fresh page with no saved settings, so one shot's choices never leak into the next. */
 async function freshPage(page: Page, url: string) {
@@ -9,17 +9,21 @@ async function freshPage(page: Page, url: string) {
   await page.evaluate(() => document.fonts.ready);
 }
 
-test('screenshots: test, hint, results, practice, quality', async ({ page }) => {
+test('screenshots: test, hint, results, practice, quality, phone', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 900 });
+  await frozenClock(page); // the countdown in each shot is then always the same
   const seed = findSeed((t) => t[3].id !== 'ison');
   await page.goto(`/?seed=${seed}`);
   await page.evaluate(() => document.fonts.ready);
   for (let i = 0; i < 3; i++) await typeChord(page, await currentTarget(page));
+  await page.clock.runFor(4000);
+  await expect(page.getByTestId('countdown')).toHaveText('26');
   await page.screenshot({ path: 'docs/screenshots/test.png' });
   await page.keyboard.press('KeyJ');
   await expect(page.getByTestId('hint')).toBeVisible();
   await page.screenshot({ path: 'docs/screenshots/hint.png' });
-  await playRun(page);
+  await playFor(page, 17);
+  await endRun(page);
   await page.screenshot({ path: 'docs/screenshots/results.png' });
   await freshPage(page, `/?seed=${seed}`);
   await page.getByTestId('show-shortcuts').click();
@@ -28,4 +32,9 @@ test('screenshots: test, hint, results, practice, quality', async ({ page }) => 
   await freshPage(page, `/?seed=${seed}`);
   await page.getByTestId('drill-KeyV').click();
   await page.screenshot({ path: 'docs/screenshots/quality.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await freshPage(page, `/?seed=${seed}`);
+  await playFor(page, 3);
+  await expect(page.getByTestId('countdown')).toBeVisible();
+  await page.screenshot({ path: 'docs/screenshots/phone.png' });
 });
