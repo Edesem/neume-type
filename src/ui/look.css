@@ -107,12 +107,13 @@ h2 {
 /*
  * In the rows the glyph shrinks until the chosen drill's widest entry fits its cell, so --cell-em is
  * the width in em that entry needs when centred (its advance, plus any ink past a side, twice),
- * rounded up. The size is (grid width - gaps) / (cells in a row * --cell-em).
+ * rounded up. The size is (grid width - gaps - 1px per cell) / (cells in a row * --cell-em); the
+ * spare pixel is for platforms that round ink out to whole pixels (Linux).
  * The V drill has the widest of all (three-glyph marks, 3.048em) and uses the value in :root.
  */
 .neume-grid[data-drill='all'],
 .neume-grid[data-drill='KeyR'] {
-  --cell-em: 2.23;
+  --cell-em: 2.24;
 }
 .neume-grid[data-drill='KeyS'] {
   --cell-em: 1.8;
@@ -136,10 +137,10 @@ h2 {
   padding-inline: 0;
 }
 .neume-grid[data-row-size='8'] .neume {
-  font-size: min(3rem, calc((100cqi - 7 * 0.25rem) / (8 * var(--cell-em))));
+  font-size: min(3rem, calc((100cqi - 7 * 0.25rem - 8px) / (8 * var(--cell-em))));
 }
 .neume-grid[data-row-size='4'] .neume {
-  font-size: min(2.5rem, calc((100cqi - 3 * 0.25rem) / (4 * var(--cell-em))));
+  font-size: min(2.5rem, calc((100cqi - 3 * 0.25rem - 4px) / (4 * var(--cell-em))));
 }
 
 .neume[data-state='todo'] {

@@ -149,13 +149,16 @@ for (const [width, rowSize] of [[1280, 8], [780, 8], [600, 8], [577, 8], [576, 4
           gap: parseFloat(getComputedStyle(cells[0].parentElement!).columnGap),
         };
       }, drillPool(drill).map((e) => ({ id: e.id, text: glyphText(e) })));
-      expect(clipped, drill).toEqual([]);
+      // Soft, so that one run reports every drill that fails.
+      const about = `${drill}, widest ${widestEm.toFixed(4)}em`;
+      expect.soft(clipped, about).toEqual([]);
 
-      // As large as the drill's widest entry allows, up to the maximum; 1% for a rounded-up factor.
-      const fits = (grid.width - (rowSize - 1) * gap) / (rowSize * widestEm);
-      const largest = Math.min(MAX_GLYPH_PX[rowSize], fits);
-      expect(fontSize, drill).toBeLessThanOrEqual(largest + 0.05);
-      expect(fontSize, drill).toBeGreaterThanOrEqual(largest * 0.99);
+      // As large as the drill's widest entry allows, up to the maximum. The glyph never needs more
+      // than the cell, and gives up no more than 1px of it (and 1% for a rounded-up factor).
+      const cell = (grid.width - (rowSize - 1) * gap) / rowSize;
+      const max = MAX_GLYPH_PX[rowSize];
+      expect.soft(fontSize, about).toBeLessThanOrEqual(Math.min(max, cell / widestEm) + 0.05);
+      expect.soft(fontSize, about).toBeGreaterThanOrEqual(Math.min(max, (cell - 1) / widestEm) * 0.99);
     }
   });
 }
