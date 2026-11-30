@@ -73,6 +73,7 @@ if (pool.length === 0) throw new Error('drawPool: no verified entries');
 - **Canonical:** `src/ui/look.css` holds all rules and all colour variables. `src/ui/fonts.css` holds only `@font-face`.
 - Select by class name or `data-state`. `data-testid` is for tests only; never use it in a CSS selector.
 - Name a colour variable after its use (`--neume-done`, `--text-muted`, `--text-button`), and rename it when its use changes. `src/ui/styles.test.ts` checks these rules.
+- Glyph size in the rows is per drill: `--cell-em` in `look.css`, selected by the grid's `data-drill`. A new drill, or a wider entry in a drill, needs its factor there; `e2e/look.spec.ts` checks the fit of every drill.
 
 ### Unit tests
 
@@ -115,7 +116,7 @@ await page.goto(`/?seed=${seed}`);
 6. Put every game fact in `src/core/session.ts`. The store and components hold no game state of their own. *Reason: duplicate state in two layers.* (A3)
 7. Do not import `react`, `react-dom` or anything from `src/ui` into `src/core` or `src/data`, and do not use `window` or `document` there. An ESLint rule in `eslint.config.js` enforces this (also bans `Math.random` and `Date.now` there), tested in `src/core/boundary.test.ts`. *Reason: the boundary is unenforced and the core must stay framework-free.* (A17)
 8. Do not do work on every key press that only a debug view uses. *Reason: `lastKey` re-renders the app on every keydown, including ignored keys.* (A13)
-9. Read sizes from the data (`keymap.length`, `VIEW_MAX`, `ROW_SIZES`, `VISIBLE_ROWS`, `DURATION_OPTIONS`). Do not type `24`, `30` or `61` into new logic or new tests. *Reason: the test length was once typed into the session and most spec files; the session now derives it from `targets.length`.* (A4)
+9. Read sizes from the data (`keymap.length`, `VIEW_MAX`, `ROW_SIZES`, `VISIBLE_ROWS`, `DURATION_OPTIONS`). Do not type `24`, `30` or `61` into new logic or new tests. *Reason: the old test length was once typed into the session and most spec files, which then all had to change together.* (A4)
 10. A key in `MODIFIERS` can now score on its own (it fires on release, see SPEC R6 and `SOLO_TRIGGERS` in `src/core/chord.ts`), but adding a keymap entry whose trigger is a modifier still needs the owner's approval, because SPEC criterion 1 says no entry does. *Reason: A4.* (A4)
 
 ### Tests
