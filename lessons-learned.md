@@ -41,6 +41,7 @@ Use these. Do not write a second version.
 ### Sampling and weights
 
 - **Canonical:** `sampleTargets` in `src/core/session.ts`, and `drawPool` and `neumeChances` in `src/core/weights.ts`. `drawPool(entries)` is the only place that filters out `unverified` entries; `neumeChances` takes its result and throws on an unverified entry.
+- `createSampler` in `src/core/session.ts` is the one draw loop; `sampleTargets` is its batch form.
 - Chances are in **pool order** (entries not marked `unverified`), not keymap order. Look a chance up by finding the entry in the pool, never by its keymap index.
 
 ### Randomness and time
