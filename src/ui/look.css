@@ -423,6 +423,9 @@ main[data-focus='true'] + .footer:has(:focus-visible) {
   .caret[data-glide='true'] {
     transition: none;
   }
+  .caret {
+    opacity: 1 !important; /* beats the blink that motion.ts runs */
+  }
   .results {
     animation-name: results-fade;
   }

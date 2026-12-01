@@ -47,6 +47,19 @@ const sidewaysShift = (el: Locator) =>
     return moved - node.getBoundingClientRect().left;
   });
 
+/** The caret's opacity `ms` after it last began to wait. Leaves its animations paused there. */
+const caretOpacityAt = (page: Page, ms: number) =>
+  caret(page).evaluate((node, time) => {
+    for (const a of node.getAnimations()) {
+      a.pause();
+      a.currentTime = time;
+    }
+    return Number(getComputedStyle(node).opacity);
+  }, ms);
+/** A time in the dark half of the first blink, and of the one after it. */
+const DARK = 1250;
+const DARK_AGAIN = 2250;
+
 test.beforeEach(async ({ page }) => {
   await frozenClock(page);
   await page.goto('/?seed=1');
@@ -100,6 +113,42 @@ test.describe('the caret', () => {
   }
 });
 
+test.describe('the blinking caret', () => {
+  test('stays solid for half a second of waiting, then blinks off and on until a key comes', async ({ page }) => {
+    for (const [time, opacity] of [[0, 1], [450, 1], [DARK, 0], [1550, 1], [DARK_AGAIN, 0]]) {
+      expect(await caretOpacityAt(page, time), `after ${time} ms`).toBe(opacity);
+    }
+  });
+
+  test('is solid again at a correct key, and the wait starts over', async ({ page }) => {
+    expect(await caretOpacityAt(page, DARK)).toBe(0);
+    await playFor(page, 1);
+    await expect(caret(page)).toHaveCSS('opacity', '1');
+    expect(await caretOpacityAt(page, 450)).toBe(1);
+    expect(await caretOpacityAt(page, DARK)).toBe(0);
+  });
+
+  test('is steady under a missed neume, and blinks again once it is typed', async ({ page }) => {
+    await page.keyboard.press('KeyH');
+    expect(await caretOpacityAt(page, DARK)).toBe(1);
+    await playFor(page, 1);
+    expect(await caretOpacityAt(page, DARK)).toBe(0);
+  });
+
+  for (const [what, act] of [
+    ['a restart', (page: Page) => page.getByTestId('restart').click()],
+    ['a drill change', (page: Page) => page.getByTestId('drill-KeyB').click()],
+    ['a resize to short rows', (page: Page) => page.setViewportSize({ width: 390, height: 800 })],
+  ] as const) {
+    test(`still blinks after ${what}`, async ({ page }) => {
+      await playFor(page, 3);
+      await act(page);
+      await expectCaretUnderCurrent(page);
+      expect(await caretOpacityAt(page, DARK)).toBe(0);
+    });
+  }
+});
+
 test.describe('the row scroll', () => {
   test('moves the third row up into first place, while the two typed rows scroll off and fade', async ({ page }) => {
     await playFor(page, ADVANCE - 1);
@@ -124,6 +173,24 @@ test.describe('the row scroll', () => {
     await expect.poll(() => opacity(line(page, 1))).toBe(1);
     await expectCaretUnderCurrent(page);
   });
+
+  for (const [what, press] of [
+    ['a correct key', (page: Page) => playFor(page, 1)],
+    ['a wrong key', (page: Page) => page.keyboard.press('KeyH')],
+  ] as const) {
+    test(`is over at once when ${what} arrives while the rows still move`, async ({ page }) => {
+      await playFor(page, ADVANCE - 1);
+      const first = await box(line(page, 0));
+      const release = await holdAnimations(page);
+      await playFor(page, 1);
+      await press(page);
+      expect(Math.abs((await box(line(page, 0))).y - first.y)).toBeLessThanOrEqual(1);
+      await expect(gone(page)).toBeHidden();
+      expect(await opacity(line(page, 1))).toBe(1);
+      await release(); // the caret's own glide
+      await expectCaretUnderCurrent(page);
+    });
+  }
 
   test('the leaving rows are cut off at the top of the grid and never cover the countdown', async ({ page }) => {
     await playFor(page, ADVANCE - 1);
@@ -202,6 +269,12 @@ test('the results rise and fade in when the time is up', async ({ page }) => {
 test.describe('with reduced motion', () => {
   test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
+  });
+
+  test('the caret does not blink', async ({ page }) => {
+    expect(await caretOpacityAt(page, DARK)).toBe(1);
+    await playFor(page, 1);
+    expect(await caretOpacityAt(page, DARK)).toBe(1);
   });
 
   test('the caret goes straight to the next neume', async ({ page }) => {
