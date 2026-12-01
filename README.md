@@ -1,4 +1,4 @@
-# neumetype
+# NeumeType
 
 A [Monkeytype](https://monkeytype.com)-style typing drill for Byzantine chant neumes, using the keyboard shortcuts of [Neanes](https://github.com/neanes/neanes).
 
