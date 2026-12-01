@@ -10,6 +10,11 @@
   --text-soft: #a0a2a6; /* 4.8:1 on --bg, for small secondary text */
   --error-text: #ee7f8a; /* 4.8:1 on --bg, for error text */
   --cell-em: 3.05; /* cell width in the neume grid: the V drill, and any drill not listed below */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --caret-glide: 110ms;
+  --chrome-return: 150ms; /* settings and footer coming back after a run's focus */
+  --chrome-fade: 300ms; /* and fading away */
+  --results-in: 320ms;
 }
 
 body {
@@ -78,6 +83,8 @@ h2 {
 }
 .neume-grid {
   container-type: inline-size; /* the glyph size below follows the grid's width */
+  /* Rows scrolling off vanish at the top edge, under the countdown. Open at the sides and below. */
+  clip-path: inset(0 -1rem -100vmax);
 }
 .neume-line {
   display: grid;
@@ -149,11 +156,39 @@ h2 {
 }
 .neume[data-state='current'] {
   color: var(--accent);
-  border-bottom-color: var(--accent);
 }
 .neume[data-state='current'][data-error='true'] {
   color: var(--error);
-  border-bottom-color: var(--error);
+}
+
+/* The rows and their caret move together when the rows advance. */
+.neume-scroll {
+  position: relative;
+}
+/* Two rows just typed, above the view. Hidden except while they scroll off (motion.ts). */
+.neume-gone {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--neume-done);
+}
+/* The one underline of the current neume, over the cell's transparent bottom border. */
+.caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.caret[data-error='true'] {
+  background: var(--error);
+}
+.caret[data-glide='true'] {
+  transition: transform var(--caret-glide) var(--ease-out);
 }
 
 /* Sticks to the top, so the answer stays on screen while the page is scrolled, as in a short window. */
@@ -174,6 +209,20 @@ h2 {
   white-space: nowrap;
 }
 
+.results {
+  animation: results-rise var(--results-in) var(--ease-out);
+}
+@keyframes results-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes results-fade {
+  from {
+    opacity: 0;
+  }
+}
 .results p {
   margin: 0.25rem 0;
   color: var(--text-muted);
@@ -347,6 +396,39 @@ h2 {
 .footer a:hover,
 .footer a:focus-visible {
   color: var(--text-button);
+}
+
+/*
+ * Focus mode: during a run everything that is not the test fades out, keeping its space, until the
+ * pointer is used. A faded control still works, and keyboard focus brings it back into view.
+ */
+.settings,
+.intro,
+.reset-progress,
+.footer {
+  transition: opacity var(--chrome-return) ease-out;
+}
+main[data-focus='true'] > :is(.settings, .intro, .reset-progress),
+main[data-focus='true'] + .footer {
+  opacity: 0;
+  transition-duration: var(--chrome-fade);
+}
+main[data-focus='true'] > .settings:has(:focus-visible),
+main[data-focus='true'] > .reset-progress:focus-visible,
+main[data-focus='true'] + .footer:has(:focus-visible) {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret[data-glide='true'] {
+    transition: none;
+  }
+  .caret {
+    opacity: 1 !important; /* beats the blink that motion.ts runs */
+  }
+  .results {
+    animation-name: results-fade;
+  }
 }
 
 @media (max-width: 46rem) {

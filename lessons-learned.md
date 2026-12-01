@@ -75,6 +75,12 @@ if (pool.length === 0) throw new Error('drawPool: no verified entries');
 - Name a colour variable after its use (`--neume-done`, `--text-muted`, `--text-button`), and rename it when its use changes. `src/ui/styles.test.ts` checks these rules.
 - Glyph size in the rows is per drill: `--cell-em` in `look.css`, selected by the grid's `data-drill`. A new drill, or a wider entry in a drill, needs its factor there; `e2e/look.spec.ts` checks the fit of every drill.
 
+### Motion
+
+- SPEC section 3e says what moves. CSS transitions and keyframes live in `src/ui/look.css`; the only motion that needs measuring (caret, row scroll, nudge) is in `src/ui/motion.ts`. Every motion has a `prefers-reduced-motion` behaviour and none delays input.
+- Whether the chrome is faded is `focused` in the session state; the store ends it on pointer events.
+- Test motion by holding the animation timeline (`holdAnimations` in `e2e/motion.spec.ts`), not by waiting for a moment inside an animation.
+
 ### Unit tests
 
 - Tests sit beside the code they test: `src/core/x.ts` and `src/core/x.test.ts`.

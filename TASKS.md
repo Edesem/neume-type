@@ -220,3 +220,12 @@ Make the settings row look like Monkeytype's: one box per setting and none aroun
 
 - **Done when:** SPEC section 3b and criterion 24 pass; `npm run check` passes and CI is green; screenshots regenerated.
 - **Verified by:** Playwright, screenshots, owner review of the look.
+
+## T3-motion. Motion and focus mode (owner request 2026-12-01)
+
+Add a gliding caret that blinks while it waits, a scrolling row advance, a nudge on each wrong key, a results entrance and a Monkeytype-like focus mode, each with a reduced-motion behaviour (SPEC section 3e).
+
+- **Done when:** SPEC section 3e and criterion 25 pass; `npm run check` passes and CI is green; every earlier test passes unchanged; screenshots regenerated.
+- **Verified by:** Vitest, Playwright with a held animation timeline, screenshots, owner review of the feel.
+- **Autonomous:** build yes; the speed and size of each motion need the owner's judgement.
+

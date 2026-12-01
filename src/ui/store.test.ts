@@ -195,6 +195,52 @@ describe('game store', () => {
   });
 });
 
+describe('game store focus', () => {
+  /** An attached store in a focused run, and a count of publishes from here on. */
+  function focused() {
+    const store = createGameStore({ random: () => 0, now: () => 0 });
+    const win = new EventTarget();
+    const detach = store.attach(win);
+    win.dispatchEvent(keyEvent('keydown', 'KeyJ').ev);
+    const published = vi.fn();
+    store.subscribe(published);
+    const state = () => store.getSnapshot().state;
+    return { store, win, state, published, detach };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  for (const type of ['pointermove', 'pointerdown']) {
+    it(`a ${type} ends focus and publishes once, however many follow`, () => {
+      const { store, win, state, published, detach } = focused();
+      win.dispatchEvent(new Event(type));
+      win.dispatchEvent(new Event(type));
+      expect(state().focused).toBe(false);
+      expect(published).toHaveBeenCalledTimes(1);
+      detach();
+      store.restart();
+    });
+  }
+
+  it('a pointermove outside a run publishes nothing', () => {
+    const store = createGameStore({ random: () => 0, now: () => 0 });
+    const win = new EventTarget();
+    store.attach(win);
+    const published = vi.fn();
+    store.subscribe(published);
+    win.dispatchEvent(new Event('pointermove'));
+    expect(published).not.toHaveBeenCalled();
+  });
+
+  it('stops listening to the pointer after detach', () => {
+    const { win, state, detach } = focused();
+    detach();
+    win.dispatchEvent(new Event('pointermove'));
+    win.dispatchEvent(new Event('pointerdown'));
+    expect(state().focused).toBe(true);
+  });
+});
+
 describe('game store ticker', () => {
   beforeEach(() => {
     vi.useFakeTimers(); // fakes Date too: the clock below moves with the timers

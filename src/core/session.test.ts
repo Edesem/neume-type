@@ -392,6 +392,57 @@ describe('a run ends on time, not at a neume count', () => {
   });
 });
 
+describe('focus: the chrome may be put away during a run', () => {
+  it('is off before the first attempt, and a modifier does not turn it on', () => {
+    const session = createSession({ random: () => 0, now: () => 0 });
+    session.handle({ type: 'down', code: 'KeyS' });
+    expect(session.state().focused).toBe(false);
+  });
+
+  it('is on from the first attempt, right or wrong', () => {
+    for (const code of ['KeyJ', 'KeyH']) {
+      const session = createSession({ random: () => 0, now: () => 0 });
+      press(session, code);
+      expect(session.state().focused, code).toBe(true);
+    }
+  });
+
+  it('leaveFocus turns it off and says it changed only then', () => {
+    const { session } = started();
+    expect(session.leaveFocus()).toBe(true);
+    expect(session.state()).toMatchObject({ focused: false, running: true });
+    expect(session.leaveFocus()).toBe(false);
+  });
+
+  it('leaveFocus before a run changes nothing', () => {
+    const session = createSession({ random: () => 0, now: () => 0 });
+    expect(session.leaveFocus()).toBe(false);
+  });
+
+  it('the next attempt turns it on again', () => {
+    const { session } = started();
+    session.leaveFocus();
+    press(session, 'KeyH');
+    expect(session.state().focused).toBe(true);
+  });
+
+  it('is off once the time is up, and leaveFocus then changes nothing', () => {
+    const { c, session } = started();
+    endByTime(session, c);
+    expect(session.state().focused).toBe(false);
+    expect(session.leaveFocus()).toBe(false);
+  });
+
+  it('is off after a restart, and leaveFocus does not carry into the next run', () => {
+    const { session } = started();
+    session.restart();
+    expect(session.state().focused).toBe(false);
+    session.leaveFocus();
+    press(session, 'KeyJ');
+    expect(session.state().focused).toBe(true);
+  });
+});
+
 describe('the countdown', () => {
   it('is null before the first attempt, and a modifier does not start it', () => {
     const session = createSession({ random: () => 0, now: () => 500 });
