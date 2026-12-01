@@ -97,6 +97,9 @@ export function createGameStore(options: GameStoreOptions) {
         if (session.handle(toEvent('up', ev as KeyboardEventLike)).kind === 'attempt') publish();
       };
       const onBlur = () => session.blur();
+      const onPointer = () => {
+        if (session.leaveFocus()) publish();
+      };
       const onVisibility = () => {
         const { visibilityState } = doc as Document;
         if (visibilityState === 'hidden') session.blur();
@@ -110,6 +113,8 @@ export function createGameStore(options: GameStoreOptions) {
       win.addEventListener('keydown', onDown);
       win.addEventListener('keyup', onUp);
       win.addEventListener('blur', onBlur);
+      win.addEventListener('pointermove', onPointer);
+      win.addEventListener('pointerdown', onPointer);
       doc.addEventListener('visibilitychange', onVisibility);
       media?.addEventListener('change', onWidth);
       onWidth();
@@ -117,6 +122,8 @@ export function createGameStore(options: GameStoreOptions) {
         win.removeEventListener('keydown', onDown);
         win.removeEventListener('keyup', onUp);
         win.removeEventListener('blur', onBlur);
+        win.removeEventListener('pointermove', onPointer);
+        win.removeEventListener('pointerdown', onPointer);
         doc.removeEventListener('visibilitychange', onVisibility);
         media?.removeEventListener('change', onWidth);
         stopTicker();

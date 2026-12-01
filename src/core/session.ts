@@ -43,6 +43,8 @@ export interface SessionState {
   running: boolean;
   /** Whole seconds left, rounded up: null before the first attempt, 0 when done. */
   remainingSeconds: number | null;
+  /** True while a run is going and the pointer has not been used since the last attempt. */
+  focused: boolean;
   /** True after a wrong attempt on the current neume, until it is entered correctly or the test restarts. */
   lastAttemptWrong: boolean;
   /** The hint (name and shortcut) shows: always when `showShortcuts`, else after a wrong attempt; never when done. */
@@ -207,6 +209,8 @@ export function createSession(options: SessionOptions) {
   /** The time last read during the run: the countdown shows what was left then. */
   let clockAt = 0;
   let lastAttemptWrong = false;
+  /** The pointer was used after the last attempt. */
+  let pointerUsed = false;
   let tallies: Record<string, { attempts: number; errors: number }> = {};
 
   /** Draw whatever the visible rows still lack. Targets already drawn are never redrawn. */
@@ -238,6 +242,7 @@ export function createSession(options: SessionOptions) {
   reset();
 
   const running = () => startedAt !== null && endedAt === null;
+  const focused = () => running() && !pointerUsed;
 
   const remainingSeconds = (): number | null => {
     if (startedAt === null) return null;
@@ -260,6 +265,7 @@ export function createSession(options: SessionOptions) {
       targets, index, viewStart, rowSize, errors, attempts, startedAt, endedAt, lastAttemptWrong,
       running: running(),
       remainingSeconds: remainingSeconds(),
+      focused: focused(),
       hintVisible: !done && (showShortcuts || lastAttemptWrong),
       drillId, showShortcuts, duration, noRepeats, tallies: copy, done, results,
     };
@@ -328,6 +334,12 @@ export function createSession(options: SessionOptions) {
       return remainingSeconds() !== before;
     },
     blur: () => tracker.blur(),
+    /** The pointer was used: end focus until the next attempt. True if that changed anything. */
+    leaveFocus(): boolean {
+      if (!focused()) return false;
+      pointerUsed = true;
+      return true;
+    },
     handle(event: KeyEventLike): ChordResult {
       const result = tracker.handle(event);
       // Attempts on the results screen are ignored; the tracker still sees the keys.
@@ -341,6 +353,7 @@ export function createSession(options: SessionOptions) {
       }
       startedAt ??= time;
       clockAt = time;
+      pointerUsed = false;
       attempts++;
       const tally = (tallies[targets[index].id] ??= { attempts: 0, errors: 0 });
       tally.attempts++;
