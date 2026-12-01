@@ -9,6 +9,9 @@ async function freshPage(page: Page, url: string) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** A screenshot with every animation finished, so no shot catches one half way. */
+const shot = (page: Page, path: string) => page.screenshot({ path, animations: 'disabled' });
+
 test('screenshots: test, hint, results, practice, quality, phone', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 900 });
   await frozenClock(page); // the countdown in each shot is then always the same
@@ -18,23 +21,23 @@ test('screenshots: test, hint, results, practice, quality, phone', async ({ page
   for (let i = 0; i < 3; i++) await typeChord(page, await currentTarget(page));
   await page.clock.runFor(4000);
   await expect(page.getByTestId('countdown')).toHaveText('26');
-  await page.screenshot({ path: 'docs/screenshots/test.png' });
+  await shot(page, 'docs/screenshots/test.png');
   await page.keyboard.press('KeyJ');
   await expect(page.getByTestId('hint')).toBeVisible();
-  await page.screenshot({ path: 'docs/screenshots/hint.png' });
+  await shot(page, 'docs/screenshots/hint.png');
   await playFor(page, 17);
   await endRun(page);
-  await page.screenshot({ path: 'docs/screenshots/results.png' });
+  await shot(page, 'docs/screenshots/results.png');
   await freshPage(page, `/?seed=${seed}`);
   await page.getByTestId('show-shortcuts').click();
   await expect(page.getByTestId('hint')).toBeVisible();
-  await page.screenshot({ path: 'docs/screenshots/practice.png' });
+  await shot(page, 'docs/screenshots/practice.png');
   await freshPage(page, `/?seed=${seed}`);
   await page.getByTestId('drill-KeyV').click();
-  await page.screenshot({ path: 'docs/screenshots/quality.png' });
+  await shot(page, 'docs/screenshots/quality.png');
   await page.setViewportSize({ width: 390, height: 800 });
   await freshPage(page, `/?seed=${seed}`);
   await playFor(page, 3);
   await expect(page.getByTestId('countdown')).toBeVisible();
-  await page.screenshot({ path: 'docs/screenshots/phone.png' });
+  await shot(page, 'docs/screenshots/phone.png');
 });
