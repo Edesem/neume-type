@@ -1,5 +1,5 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
-import { keymap } from '../data/keymap';
+import { useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { keymap, type KeymapEntry } from '../data/keymap';
 import { drills } from '../core/drills';
 import { DURATION_OPTIONS, VISIBLE_ROWS, type SessionState } from '../core/session';
 import { formatResults, type FormattedResults } from '../core/format';
@@ -7,6 +7,7 @@ import { hardest, type Tallies } from '../core/stats';
 import { bestKey, hasPlayed, weakest } from '../core/progress';
 import { shortcutText } from '../core/shortcut';
 import { Footer } from './Footer';
+import { useNeumeMotion } from './motion';
 import type { ProgressStore } from './progressStore';
 import type { GameStore } from './store';
 
@@ -39,7 +40,7 @@ function Game({ store, progress, debug = false }: AppProps) {
   };
 
   return (
-    <main>
+    <main data-focus={state.focused}>
       <h1>
         <button type="button" className="title" title="Restart test" onClick={restart}>
           neumetype
@@ -177,6 +178,32 @@ function Game({ store, progress, debug = false }: AppProps) {
 /** The countdown above the visible rows of neumes. */
 function NeumeBox({ state }: { state: SessionState }) {
   const { targets, index, viewStart, rowSize, remainingSeconds, lastAttemptWrong } = state;
+  const scroll = useRef<HTMLDivElement>(null);
+  const caret = useRef<HTMLSpanElement>(null);
+  useNeumeMotion(scroll, caret, state);
+
+  /** The row of targets starting at `first`. */
+  const row = (first: number) => targets.slice(first, first + rowSize);
+  const neume = (entry: KeymapEntry, i: number) => {
+    const status = i < index ? 'done' : i === index ? 'current' : 'todo';
+    return (
+      <span
+        key={i}
+        className="neume"
+        data-index={i}
+        data-state={status}
+        data-neume-id={status === 'current' ? entry.id : undefined}
+        data-error={status === 'current' && lastAttemptWrong ? 'true' : undefined}
+      >
+        {glyph(entry.codePoints)}
+      </span>
+    );
+  };
+  // The rows an advance has just taken off the top, kept so that they can be seen leaving.
+  const gone = Array.from({ length: VISIBLE_ROWS - 1 }, (_, n) => viewStart - (VISIBLE_ROWS - 1 - n) * rowSize).filter(
+    (first) => first >= 0,
+  );
+
   return (
     <div className="neume-box" data-testid="neume-box">
       {/* The slot keeps its height while empty, so nothing moves when the countdown appears. */}
@@ -188,29 +215,32 @@ function NeumeBox({ state }: { state: SessionState }) {
         )}
       </div>
       <div className="neume-grid" data-testid="neume-grid" data-row-size={rowSize} data-drill={state.drillId}>
-        {Array.from({ length: VISIBLE_ROWS }, (_, row) => {
-          const first = viewStart + row * rowSize;
-          return (
-            <div key={row} className="neume-line" data-testid="neume-line">
-              {targets.slice(first, first + rowSize).map((entry, n) => {
-                const i = first + n;
-                const status = i < index ? 'done' : i === index ? 'current' : 'todo';
-                return (
-                  <span
-                    key={i}
-                    className="neume"
-                    data-index={i}
-                    data-state={status}
-                    data-neume-id={status === 'current' ? entry.id : undefined}
-                    data-error={status === 'current' && lastAttemptWrong ? 'true' : undefined}
-                  >
-                    {glyph(entry.codePoints)}
-                  </span>
-                );
-              })}
+        <div className="neume-scroll" ref={scroll}>
+          <div className="neume-rows">
+            {Array.from({ length: VISIBLE_ROWS }, (_, n) => {
+              const first = viewStart + n * rowSize;
+              return (
+                <div key={n} className="neume-line" data-testid="neume-line">
+                  {row(first).map((entry, i) => neume(entry, first + i))}
+                </div>
+              );
+            })}
+          </div>
+          {gone.length > 0 && (
+            <div className="neume-gone" aria-hidden="true">
+              {gone.map((first) => (
+                <div key={first} className="neume-line">
+                  {row(first).map((entry, n) => (
+                    <span key={n} className="neume">
+                      {glyph(entry.codePoints)}
+                    </span>
+                  ))}
+                </div>
+              ))}
             </div>
-          );
-        })}
+          )}
+          <span className="caret" ref={caret} aria-hidden="true" data-error={lastAttemptWrong ? 'true' : undefined} />
+        </div>
       </div>
     </div>
   );
